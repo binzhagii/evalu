@@ -8,7 +8,7 @@ import {
   formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText,
 } from '../lib/logic';
 import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct } from '../ui';
-import { summarizeComments } from '../lib/comments';
+import { summarizeTopics } from '../lib/comments';
 
 const NO_ANIM = { isAnimationActive: false }; // no moving graphics
 const avg = (a) => (a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(2) : null);
@@ -204,9 +204,9 @@ export default function Analytics() {
   const gapLine = +((0.5 * (finalMax(pol) - 1)) / 3).toFixed(2);
   const bigGaps = gaps.filter((g) => g.gap >= gapLine);
 
-  // what the comments are about (comment analysis)
+  // what the comments are about (topics only: evalU does not judge whether a comment is good or bad)
   const plain = (c) => { const p = commentParts(c); return p ? (p.text ?? [p.plan, p.improve].filter(Boolean).join(' ')) : ''; };
-  const csum = summarizeComments(countedTasks(db, pid, dept).map((t) => t.response.comment).filter(Boolean).map(plain));
+  const csum = summarizeTopics(countedTasks(db, pid, dept).map((t) => t.response.comment).filter(Boolean).map(plain));
 
   // item-level results
   const idx = periods.findIndex((p) => p.id === pid);
@@ -229,8 +229,8 @@ export default function Analytics() {
   if (cats.length) findings.push({ text: `Weakest category: "${cats[0].category}" (${groupName(db, cats[0].group)}, average ${fmt(cats[0].mean)}).`, action: 'A possible topic for training or an in-service seminar (INSET).', from: 'Strengths and weaknesses' });
   const consistent = items.filter((i) => i.consistent);
   if (consistent.length) findings.push({ text: `${consistent.length} question(s) were low in this period and the one before, e.g. "${text(consistent[0].criterionId)}".`, action: 'Low twice in a row suggests a lasting need rather than a one-time result.', from: 'Item-level results' });
-  const worstTopic = [...csum.topics].filter((x) => x.negative).sort((a, b) => b.negative - a.negative)[0];
-  if (worstTopic) findings.push({ text: `In the written comments, "${worstTopic.label}" has the most negative or mixed remarks (${worstTopic.negative} of ${worstTopic.count}).`, action: 'Read those comments (Reports → All comments) and consider it for coaching or training.', from: 'What the comments are about' });
+  const topTopic = csum.topics[0];
+  if (topTopic) findings.push({ text: `The written comments mention "${topTopic.label}" most (${topTopic.count} of ${csum.total} comments).`, action: 'Read them (View & print results → All comments, topic filter): what is said about it matters, not how often it is said.', from: 'What the comments are about' });
   const near = now.filter((r) => r.margin?.nearBand);
   if (near.length) findings.push({ text: `${near.length} of ${now.length} final ratings are close to a band limit (their margin of error crosses it), e.g. ${near[0].target.name} ${fmt(near[0].final)} ± ${near[0].margin.moe.toFixed(2)}.`, action: 'Use these with care for rewards or support; more student answers make them surer.', from: 'How sure are the results?' });
   if (gaps.length) findings.push({ text: `${bigGaps.length} of ${gaps.length} people have a gap of ${gapLine.toFixed(2)} or more between evaluator groups.`, action: bigGaps.length ? 'Review these with the dean: the groups see the person differently (e.g. classroom vs. compliance).' : 'Evaluator groups broadly agree.', from: 'Evaluator agreement' });
@@ -324,14 +324,14 @@ export default function Analytics() {
         <p className="muted">Written comments of the evaluations that count, sorted by topic ({dept === 'ALL' ? 'all departments' : deptName(db, dept)}, {period?.name}).</p>
         {csum.total === 0 ? <p className="muted">No comments for this selection{user.role === 'HR' ? '' : ', or they are not shared with you'}.</p> : (
           <>
-            <p><b>{csum.total}</b> comments: <b>{csum.positive}</b> positive, <b>{csum.negative}</b> negative, <b>{csum.mixed}</b> mixed, {csum.neutral} neutral · {csum.suggestions} with a suggestion.</p>
-            <table><thead><tr><th>Topic</th><th>Comments</th><th>Positive</th><th>Negative or mixed</th></tr></thead>
-              <tbody>{csum.topics.map((x) => <tr key={x.key}><td>{x.label}</td><td>{x.count}</td><td>{x.positive}</td><td>{x.negative ? <Badge kind="overdue">{x.negative}</Badge> : 0}</td></tr>)}</tbody></table>
+            <p><b>{csum.total}</b> comments. How many mention each topic:</p>
+            <table><thead><tr><th>Topic</th><th>Comments that mention it</th><th>Share</th></tr></thead>
+              <tbody>{csum.topics.map((x) => <tr key={x.key}><td>{x.label}</td><td>{x.count}</td><td>{pct(x.count / csum.total)}</td></tr>)}</tbody></table>
           </>
         )}
         <Source>
-          <li>Each comment is tagged by evalU's built-in word lists (English and Filipino/Taglish): positive or negative words, "not …" turns a word around, and words such as "please" or "sana" mark a suggestion.</li>
-          <li>A comment can have several topics or none. The tags help HR find what to read; they can miss sarcasm, so read the comments under Reports → All comments.</li>
+          <li>A topic is found by evalU's built-in word lists (English and Filipino/Taglish): a comment with "grade" or "quiz" mentions Feedback and grading. A comment can mention several topics, or none.</li>
+          <li>Topics say what the comments talk about, not whether they are good or bad: word lists can't tell sarcasm, so evalU does not judge tone. Read the comments under View &amp; print results → All comments.</li>
           <li>The comments stay inside evalU; nothing is sent to an outside AI service.</li>
         </Source>
       </Card>}

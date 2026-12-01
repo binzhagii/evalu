@@ -1,8 +1,8 @@
 # evalU validation test report
 
-Run: 2026-12-01T14:45:44.491Z · Node v22.22.0 · code version 58a7522 · fresh test database with the sample data
+Run: 2026-12-01T16:27:54.258Z · Node v22.22.0 · code version 2ab8bcc · fresh test database with the sample data
 
-**Result: 148 of 148 test cases passed.**
+**Result: 151 of 151 test cases passed.**
 
 Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.
 Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;
@@ -33,7 +33,7 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-21 | FR17 release order | HR sends again, VP approves, HR releases | HTTP 200 released | HTTP 200 released | PASS |
 | TC-22 | Policy versioning | HR changes the bands: a closed period, an open period somebody already answered in, and the next period | {"closed":3.51,"openWithAnswers":3.51,"next":3.6,"version":1} | {"closed":3.51,"openWithAnswers":3.51,"next":3.6,"version":1} | PASS |
 | TC-23 | Policy governance | A policy change without a reason | HTTP 400 | HTTP 400 | PASS |
-| TC-24 | Confidentiality | A released period with the minimum at 50, then at 2: does the teacher see the student comments? | ["hidden","shown"] | ["hidden","shown"] | PASS |
+| TC-24 | Confidentiality (FR14) | A released period evaluated under the earlier minimum of 50 students, then a period without it: does the teacher see the student comments, word for word? | ["hidden","shown"] | ["hidden","shown"] | PASS |
 | TC-25 | FR4 form versioning | A form already answered: revise it, old answers keep their version | {"newVersion":2,"oldAnswersUnchanged":true} | {"newVersion":3,"oldAnswersUnchanged":true} | PASS |
 | TC-26 | Data validation | Check a file with 1 duplicate, 1 non-UB email and 1 missing subject | {"duplicates":1,"errors":2,"savedNothing":true} | {"duplicates":1,"errors":2,"savedNothing":true} | PASS |
 | TC-27 | Data validation | Import the same file: good rows saved, bad rows skipped | {"classes":1,"students":1,"skipped":2} | {"classes":1,"students":1,"skipped":2} | PASS |
@@ -61,8 +61,8 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-46 | Formula condition | A department-only formula (Business, SBAA) applies to its teachers only | {"sbaa":"department formula","sit":"general formula"} | {"sbaa":"department formula","sit":"general formula"} | PASS |
 | TC-47 | No built-in formula | HR makes College faculty 50% Students + 50% Dean (no Chair) and Basic Ed an equal average; the server restarts | {"college":{"ST":50,"DEAN":50},"basicEdUnchanged":true} | {"college":{"ST":50,"DEAN":50},"basicEdUnchanged":true} | PASS |
 | TC-48 | Blank formula | HR starts a blank formula and tries to send it without choosing anything | HTTP 400 (must choose method, groups and missing-group rule) | HTTP 400 (must choose method, groups and missing-group rule) | PASS |
-| TC-49 | Comment analysis (sentiment) | English, Filipino and Taglish comments, with "not/hindi" and "never late" | ["positive","negative","mixed","negative","positive","neutral"] | ["positive","negative","mixed","negative","positive","neutral"] | PASS |
-| TC-50 | Comment analysis (topics, suggestions) | "Please give feedback on our work sooner." / "The lessons are clear and well prepared." | [{"suggestion":true,"topics":["feedback"]},{"suggestion":false,"topics":["clarity","preparation"]}] | [{"suggestion":true,"topics":["feedback"]},{"suggestion":false,"topics":["clarity","preparation"]}] | PASS |
+| TC-49 | Comment topics | English, Filipino and Taglish comments: what each one mentions | [["clarity","approach"],["feedback","punctuality"],["clarity","punctuality"],["clarity"],["punctuality","preparation"],[]] | [["clarity","approach"],["feedback","punctuality"],["clarity","punctuality"],["clarity"],["punctuality","preparation"],[]] | PASS |
+| TC-50 | Comment topics | A sarcastic complaint ("Magaling talaga magturo para bumagsak."): what evalU says about it; and many comments summed up | {"topics":["clarity"],"toneJudged":false,"summary":{"total":6,"first":"Clarity of teaching (3)"}} | {"topics":["clarity"],"toneJudged":false,"summary":{"total":6,"first":"Clarity of teaching (3)"}} | PASS |
 | TC-51 | Computation modules | Same answers (Dean low), 40/40/20 with weighted average, geometric mean, harmonic mean | [3.04,2.91,2.77] | [3.04,2.91,2.77] | PASS |
 | TC-52 | Computation modules | "Count it as 0" with a harmonic mean (would divide by zero); with a geometric mean (every rating would be 0) | 2 | 2 | PASS |
 | TC-53 | Plug-in architecture | A new module ("lowest group rating") is registered without changing the engine; an incomplete module is refused | {"accepted":true,"final":2,"valid":true,"incompleteRefused":true} | {"accepted":true,"final":2,"valid":true,"incompleteRefused":true} | PASS |
@@ -158,5 +158,8 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-146 | Rating scales | HR sets a tool's scale: on the tool in use; 11; 1-10 without a word for 10; with words; back to 1-4 with UB's words; then a student answers 9, and 11 | {"inUse":false,"eleven":false,"needsWords":true,"saved":10,"back":"no scale kept","answered":10,"tooHigh":false} | {"inUse":false,"eleven":false,"needsWords":true,"saved":10,"back":"no scale kept","answered":10,"tooHigh":false} | PASS |
 | TC-147 | Rating scales | Evaluation rules: final scale 1 to 10 with bands 8.53 / 7.00 / 5.50 and low line 7.00; bands above 10; a scale of 11; the open period somebody answered in keeps 1-4 | {"saved":true,"bandsTooHigh":false,"eleven":false,"open":4,"next":10} | {"saved":true,"bandsTooHigh":false,"eleven":false,"open":4,"next":10} | PASS |
 | TC-148 | Rating scales | The database: a tool scale, an answer of 9 of 10 and its scale saved and read again; 10 accepted, 11 refused; a database from before (answers limited to 1-5) is rebuilt with every answer kept | {"scale":10,"value":9,"max":10,"ten":true,"eleven":false,"rebuilt":true,"kept":"3 rows, sum 9"} | {"scale":10,"value":9,"max":10,"ten":true,"eleven":false,"rebuilt":true,"kept":"3 rows, sum 9"} | PASS |
+| TC-149 | FR14 comments | HR saves the rules with a minimum of 5 students for comments; a new period; a teacher with 1 student who commented in it | {"kept":false,"setting":false,"shown":"A comment"} | {"kept":false,"setting":false,"shown":"A comment"} | PASS |
+| TC-150 | FR14 comments | A database from before: a closed period and an open one students answered in keep the minimum of 2; an open period nobody answered and a new database do not; the upgrade runs once | {"closed":2,"openAnswered":2,"openEmpty":0,"fresh":0,"again":false} | {"closed":2,"openAnswered":2,"openEmpty":0,"fresh":0,"again":false} | PASS |
+| TC-151 | FR14 comments | Comments grouped by evaluation form: every comment once; every form named differently; one teacher with lecture and laboratory classes; two versions of the lecture form in one period | {"all":true,"distinct":true,"teacher":["lecture","laboratory"],"versions":"1,2"} | {"all":true,"distinct":true,"teacher":["lecture","laboratory"],"versions":"1,2"} | PASS |
 
 Limits of this report: these are developer-run functional, security and integration tests on simulated data. They do not replace the stakeholder evaluation (ISO/IEC 25010 questionnaire) or confirmation of the rules by HRMC.

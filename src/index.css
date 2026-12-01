@@ -581,6 +581,10 @@ details.source li { margin:2px 0; }
 .c-tags { display:inline-flex; flex-wrap:wrap; gap:4px; margin-left:6px; vertical-align:middle; }
 .c-topic { font-size:11.5px; padding:1px 7px; border-radius:999px; border:1px solid var(--bd); color:var(--mut); background:var(--card); }
 .comment-sum { margin:6px 0 10px; }
+.comment-form-title { margin:6px 0 4px; font-size:16px; }
+.comment-table .comment-cell { white-space:pre-wrap; min-width:240px; }
+.comment-table td .c-tags { margin-left:0; }
+.comment-table button.link { text-align:left; }
 @media print { .c-tags, .comment-sum { display:none !important; } }
 /* class QR codes */
 .qr-overlay { position:fixed; inset:0; z-index:90; background:var(--bg); overflow:auto; padding:16px; }

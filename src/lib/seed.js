@@ -14,7 +14,7 @@ function rng(seed) {
 
 export function buildSeed() {
   const R = rng(2026);
-  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [] };
+  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [], settings: { commentsWordForWord: true } };
   // the real UB departments; the sample people work in three of them (ids A, B and C) and in Basic Education
   db.departments = [
     { id: 'A', name: 'School of Information Technology (SIT)', kind: 'college' },

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
-import { analyzeComment, summarizeComments, SENTIMENT_LABEL, TOPICS } from '../lib/comments';
+import { topicsOf, summarizeTopics, TOPICS } from '../lib/comments';
 import {
   TARGET_TYPES, computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
-  itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax,
+  itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax, plural, commentsByForm,
 } from '../lib/logic';
 import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs } from '../ui';
 import { ReleaseSteps } from './Overview';
@@ -27,52 +27,50 @@ function categoryLookup(db, tasks) {
   return f;
 }
 
-/** A comment as plain text (the two boxes of supervisors joined), for the comment analysis. */
+/** A comment as plain text (the two boxes of supervisors joined), for finding its topics and for search. */
 const plainComment = (c) => { const p = commentParts(c); return p ? (p.text ?? [p.plan, p.improve].filter(Boolean).join(' ')) : ''; };
-const TONE = { positive: 'completed', negative: 'overdue', mixed: 'pending', neutral: 'muted' };
-/** The tags of one comment: sentiment, suggestion and topics (made by evalU's word lists). */
+/** What one comment mentions (topics found by evalU's word lists). It never says if a comment is good or bad. */
 export function CommentTags({ c }) {
-  const a = analyzeComment(plainComment(c));
-  return (
-    <span className="c-tags">
-      <Badge kind={TONE[a.sentiment]}>{SENTIMENT_LABEL[a.sentiment]}</Badge>
-      {a.suggestion && <Badge kind="info">suggestion</Badge>}
-      {a.topics.map((k) => <span key={k} className="c-topic">{TOPICS[k].label}</span>)}
-    </span>
-  );
+  const ks = topicsOf(plainComment(c));
+  if (!ks.length) return <span className="muted small">—</span>;
+  return <span className="c-tags">{ks.map((k) => <span key={k} className="c-topic">{TOPICS[k].label}</span>)}</span>;
 }
 /** One line summing up many comments: how many positive/negative, and the topics mentioned most. */
 export function CommentSummary({ comments }) {
-  const sum = summarizeComments(comments.map(plainComment));
+  const sum = summarizeTopics(comments.map(plainComment));
   if (!sum.total) return null;
-  const extra = [sum.neutral ? `${sum.neutral} neutral` : '', sum.suggestions ? `${sum.suggestions} with a suggestion` : ''].filter(Boolean).join(' · ');
-  const top = sum.topics.slice(0, 3).map((t) => `${t.label} (${t.count}${t.negative ? `, ${t.negative} negative or mixed` : ''})`).join('; ');
+  const top = sum.topics.slice(0, 3).map((t) => `${t.label} (${t.count})`).join('; ');
   return (
     <div className="note comment-sum">
-      <b>Comment summary:</b> {sum.total} comment{sum.total > 1 ? 's' : ''}: {sum.positive} positive, {sum.negative} negative, {sum.mixed} mixed{extra ? ` · ${extra}` : ''}.
-      {top && <> Most mentioned: {top}.</>}
-      <div className="muted small">Tags are made by evalU's built-in word lists (English and Filipino) to help reading. They can miss sarcasm, so read the comments themselves. Nothing is sent outside evalU.</div>
+      <b>Comment summary:</b> {plural(sum.total, 'comment')}.{top && <> Most mentioned: {top}.</>}
+      <div className="muted small">Topics are found by evalU's built-in word lists (English and Filipino): a comment with "grade" or "quiz" mentions Feedback and grading. They say what a comment talks about, not whether it is good or bad, so read the comments themselves. Nothing is sent outside evalU.</div>
     </div>
   );
 }
 
-/** FR14: verbatim comments grouped by source (Students, Dean, Program Chair…), never with a name. */
+const versionsText = (g) => (g.versions.size > 1 ? ` (versions ${[...g.versions].sort((a, b) => a - b).join(', ')})` : '');
+
+/** FR14: one person's comments word for word, grouped by evaluation form (Students lecture, Students lab, Dean…), never with a name. */
 export function CommentsBySource({ tasks, db }) {
-  const by = {};
-  let hidden = 0;
-  for (const t of tasks) {
-    if (t.response?.comment) (by[t.group] ||= []).push(t.response.comment);
-    else if (t.response?.commentHidden) hidden++;
-  }
-  if (!Object.keys(by).length && !hidden) return null;
+  const written = tasks.filter((t) => t.response?.comment);
+  const hidden = tasks.filter((t) => !t.response?.comment && t.response?.commentHidden).length;
+  // one row per comment, form by form; a teacher with many classes can have hundreds, so 25 a page
+  const list = commentsByForm(db, written).flatMap((g) => g.items.map((t) => ({ g, t })));
+  const { rows, bar } = usePages(list, written.map((t) => t.id).join('|'), 25);
+  if (!written.length && !hidden) return null;
   return (
     <div className="comments">
       <h4>Comments (verbatim)</h4>
-      <CommentSummary comments={Object.values(by).flat()} />
-      {Object.entries(by).map(([g, list]) => (
-        <div key={g}><b>From {groupName(db, g)}</b><ul>{list.map((c, i) => <li key={i}><CommentText c={c} /> <CommentTags c={c} /></li>)}</ul></div>
-      ))}
-      {hidden > 0 && <p className="muted">{hidden} student comment(s) are hidden because too few students answered (see Policy &amp; rules).</p>}
+      <CommentSummary comments={written.map((t) => t.response.comment)} />
+      {list.length > 0 && <table className="comment-table">
+        <thead><tr><th>Evaluation form</th><th>Comment (word for word)</th><th>Mentions</th></tr></thead>
+        <tbody>{rows.map(({ g, t }, i) => (
+          <tr key={t.id}><td>{i === 0 || rows[i - 1].g !== g ? <><b>{g.name}{versionsText(g)}</b><div className="muted small">{plural(g.items.length, 'comment')}</div></> : <span className="muted small">〃</span>}</td>
+            <td className="comment-cell"><CommentText c={t.response.comment} /></td><td><CommentTags c={t.response.comment} /></td></tr>
+        ))}</tbody>
+      </table>}
+      {bar}
+      {hidden > 0 && <p className="muted">{hidden} student comment(s) are hidden: this period was evaluated under the earlier rule that hid students' comments when too few of them answered.</p>}
       <p className="muted">Comments are shown exactly as written. The names of students are never shown.</p>
     </div>
   );
@@ -316,21 +314,72 @@ function ResultRequests({ periodId }) {
 }
 
 // Comments are stored encrypted; the server decrypts them only for those allowed to read them.
+const NO_FILTER = { dept: '', topic: '', q: '' };
+/**
+ * Every comment of a period. First a table of the evaluation forms (how many comments, and about how many people);
+ * a form opens a table of its comments, by the person evaluated. Filters narrow both down.
+ */
 function Comments({ periodId }) {
   const { db } = useApp();
-  const rows = db.tasks.filter((t) => t.periodId === periodId && t.response?.comment);
-  if (!rows.length) return <p className="muted">No comments in this period.</p>;
+  const [f, setF] = useState(NO_FILTER);
+  const [open, setOpen] = useState(null); // the form being read
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const all = useMemo(() => db.tasks.filter((t) => t.periodId === periodId && t.response?.comment).map((t) => {
+    const text = plainComment(t.response.comment), u = userById(db, t.targetId);
+    return { t, text, topics: topicsOf(text), name: u?.name || '', dept: personIn(db, periodId, u).dept };
+  }), [db, periodId]);
+  if (!all.length) return <p className="muted">No comments in this period.</p>;
+  const s = f.q.trim().toLowerCase();
+  const rows = all.filter((r) => (!f.dept || r.dept === f.dept) && (!f.topic || r.topics.includes(f.topic)) && (!s || r.name.toLowerCase().includes(s) || r.text.toLowerCase().includes(s)));
+  const forms = commentsByForm(db, rows, (r) => r.t);
+  const form = open && forms.find((g) => g.key === open);
+  const filtered = JSON.stringify(f) !== JSON.stringify(NO_FILTER);
+  const depts = [...new Set(all.map((r) => r.dept).filter(Boolean))];
+  const people = (g) => new Set(g.items.map((r) => r.t.targetId)).size;
   return (
     <>
-    <CommentSummary comments={rows.map((t) => t.response.comment)} />
-    <table>
-      <thead><tr><th>Evaluated</th><th>From</th><th>Comment (verbatim)</th><th>Tags</th></tr></thead>
-      <tbody>
-        {rows.map((t) => (
-          <tr key={t.id}><td>{userById(db, t.targetId).name}</td><td>{groupName(db, t.group)}</td><td><CommentText c={t.response.comment} /></td><td><CommentTags c={t.response.comment} /></td></tr>
-        ))}
-      </tbody>
-    </table>
+      {open && <button className="ghost back" onClick={() => setOpen(null)}>‹ All evaluation forms</button>}
+      <div className="row">
+        {depts.length > 1 && <Select value={f.dept} onChange={set('dept')} aria-label="Department"><option value="">Every department</option>{depts.map((d) => <option key={d} value={d}>{deptName(db, d)}</option>)}</Select>}
+        <Select value={f.topic} onChange={set('topic')} aria-label="Topic"><option value="">Any topic</option>{Object.entries(TOPICS).map(([k, x]) => <option key={k} value={k}>Mentions: {x.label}</option>)}</Select>
+        <input placeholder="Search a name or words" aria-label="Search a name or words" value={f.q} onChange={(e) => set('q')(e.target.value)} />
+        {filtered && <button className="ghost" onClick={() => setF(NO_FILTER)}>Clear filters</button>}
+      </div>
+      {open ? (form ? <FormComments g={form} resetKey={JSON.stringify(f)} /> : <Empty icon="report" title="No comments on this form match">Change or clear the filters above.</Empty>) : <>
+        <CommentSummary comments={rows.map((r) => r.t.response.comment)} />
+        {forms.length === 0 ? <Empty icon="report" title="No comments match">Change or clear the filters above.</Empty> : (
+          <table className="comment-table">
+            <thead><tr><th>Evaluation form</th><th>Comments</th><th>People evaluated</th><th /></tr></thead>
+            <tbody>{forms.map((g) => (
+              <tr key={g.key}>
+                <td><button className="link" onClick={() => setOpen(g.key)}>{g.name}{versionsText(g)}</button></td>
+                <td>{g.items.length}</td><td>{people(g)}</td>
+                <td><button className="ghost" onClick={() => setOpen(g.key)}>Read</button></td>
+              </tr>
+            ))}</tbody>
+            <tfoot><tr className="cat-total"><td>{filtered ? `Matching the filters (of ${all.length})` : 'Total'}</td><td>{rows.length}</td><td>{new Set(rows.map((r) => r.t.targetId)).size}</td><td /></tr></tfoot>
+          </table>
+        )}
+      </>}
+    </>
+  );
+}
+/** The comments of one evaluation form, in a table by the person evaluated (25 rows a page). */
+function FormComments({ g, resetKey }) {
+  const list = useMemo(() => [...g.items].sort((a, b) => a.name.localeCompare(b.name)), [g]);
+  const { rows, bar } = usePages(list, `${g.key}|${resetKey}`, 25);
+  return (
+    <>
+      <h3 className="comment-form-title">{g.name}{versionsText(g)}</h3>
+      <CommentSummary comments={g.items.map((r) => r.t.response.comment)} />
+      <table className="comment-table">
+        <thead><tr><th>Person evaluated</th><th>Comment (word for word)</th><th>Mentions</th></tr></thead>
+        <tbody>{rows.map((r, i) => (
+          <tr key={r.t.id}><td>{i === 0 || rows[i - 1].t.targetId !== r.t.targetId ? <b>{r.name}</b> : <span className="muted small">〃</span>}</td>
+            <td className="comment-cell"><CommentText c={r.t.response.comment} /></td><td><CommentTags c={r.t.response.comment} /></td></tr>
+        ))}</tbody>
+      </table>
+      {bar}
     </>
   );
 }
@@ -397,10 +446,12 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
       info={[['Department', deptName(db, dept)], ['Personnel evaluated', results.length], ['Total respondents', counted.filter((t) => t.response).length], ['Average final rating', `${twoDp(avg)} ${avg == null ? '' : `(${ratingWord(avg)})`}`]]}
       sections={[{ heading: 'Personnel', columns: ['Name', 'Final rating', 'Interpretation', 'Remarks'], rows: results.map((r) => [r.target.name.toUpperCase(), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }, ...groupSections]} />;
   } else if (tab === 'comments') {
-    const rows = db.tasks.filter((t) => t.periodId === pid && t.response?.comment).map((t) => [userById(db, t.targetId)?.name.toUpperCase(), groupName(db, t.group), commentWords(t.response.comment)]);
+    const name = (t) => userById(db, t.targetId)?.name || '';
+    const forms = commentsByForm(db, db.tasks.filter((t) => t.periodId === pid && t.response?.comment));
     sheet = <SummarySheet title="Evaluation Comments (Verbatim)" period={period} showKey={false}
-      info={[['Note', 'Comments are printed word for word, without the names of the evaluators']]}
-      sections={[{ columns: ['Evaluated', 'From', 'Comment'], rows }]} />;
+      info={[['Note', 'Comments are printed word for word, without the names of the evaluators, one section per evaluation form']]}
+      sections={forms.map((g) => ({ heading: `${g.name}${versionsText(g)} · ${plural(g.items.length, 'comment')}`, columns: ['Evaluated', 'Comment'],
+        rows: [...g.items].sort((a, b) => name(a).localeCompare(name(b))).map((t) => [name(t).toUpperCase(), commentWords(t.response.comment)]) }))} />;
   } else if (tab === 'individual' && selected) {
     // one person: UB's own printouts (Comprehensive, Performance Evaluation sheets, Verbatim)
     const res = computeTarget(db, pid, selected);

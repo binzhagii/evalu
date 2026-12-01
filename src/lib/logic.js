@@ -14,7 +14,7 @@
 export const LOW_ITEM = 3.0;            // FR19: items averaging below "Satisfactory" (on UB's 1-4 final scale) are flagged
 export { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
 export { cronbachAlpha, alphaLabel, confidenceLabel } from './stats.js';
-import { MAX_RATING, SCALES } from './ubForms.js';
+import { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
 import { defaultFormula, computeFinal, methodOf } from './formula.js';
 import { sampleStats, averageOfAverages, combinedMargin, confidenceLabel } from './stats.js';
 export { METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, roundBy, parseExpression, validateFormula, computeFinal, defaultFormula, asPercentages, formulaText, formulaWords, howInWords, methodOf, methodList } from './formula.js';
@@ -34,18 +34,26 @@ export const DEFAULT_POLICY = Object.freeze({
   lowItem: 3.0,               // FR19: items averaging below this are flagged
   decimals: 2,                // FR13: final ratings are rounded to this many decimals
   missingGroup: 'reweight',   // FR13: a group with no valid result: 'reweight' (remove it from the denominator) or 'incomplete' (no final rating)
-  minAnonymity: 2,            // students' comments are shown only when at least this many students of that teacher answered
   approvalMode: 'all',        // FR17: 'all' VPs must approve, 'any' one VP is enough, or 'count' = at least approvalCount
   approvalCount: 1,
   autoRelease: false,         // release to faculty by itself once enough VPs approved (off: HR releases)
 });
-/** A saved policy with every field; the "plus one" of earlier versions is read as "more than". */
+/**
+ * A saved policy with every field; the "plus one" of earlier versions is read as "more than".
+ * The minimum of students before comments are shown was removed (comments are shown word for word): see commentMinimum.
+ */
 export function fullPolicy(saved) {
   const p = { ...DEFAULT_POLICY, ...(saved || {}) };
   if (saved && !saved.participationRule && 'participationPlusOne' in saved) p.participationRule = saved.participationPlusOne === false ? 'atleast' : 'more';
   delete p.participationPlusOne;
+  delete p.minAnonymity;
   return p;
 }
+/**
+ * Students' comments are shown word for word, however few answered. A period evaluated under the earlier rule
+ * ("show students' comments only when at least N answered") keeps it: N is in the policy the period kept.
+ */
+export const commentMinimum = (period) => Number(period?.policy?.minAnonymity) || 0;
 /** The policy in force now (the newest version HR saved). */
 export const currentPolicy = (db) => ({ ...fullPolicy(db?.policies?.at(-1)?.policy), version: db?.policies?.at(-1)?.version || 0 });
 /** The policy of a period: the version it was created/closed with (NFR8), else the current one. */
@@ -1219,4 +1227,29 @@ export function planStatus(plan, now = today()) {
   if (!plan.acknowledgedAt) return ['pending', 'Waiting to be read'];
   if (plan.reviewBy < now) return ['overdue', 'Due for review'];
   return ['info', 'In progress'];
+}
+
+/* ---------- comments, grouped for reading ---------- */
+/**
+ * Comments grouped by the evaluation form they were written on (the versions of one tool together), in the order of
+ * Evaluation tools. taskOf: the task of each item (the items can be tasks or rows built on them).
+ * Forms with the same name (the Dean's form for college faculty and for Basic Education; one form for two rater groups)
+ * say who is rated, who answered, and where.
+ */
+export function commentsByForm(db, items, taskOf = (x) => x) {
+  const types = Object.keys(TARGET_TYPES), order = (db.evaluatorGroups || []).map((g) => g.id);
+  const m = new Map();
+  for (const x of items) {
+    const t = taskOf(x), ins = formOfTask(db, t);
+    const k = ins ? toolKey(ins) : `?|${t.group}`;
+    const g = m.get(k) || { key: k, type: ins?.targetType, group: t.group, name: ins ? toolName(db, ins) : `Evaluation by the ${groupName(db, t.group)}`, versions: new Set(), items: [] };
+    if (ins) g.versions.add(ins.version || 1);
+    g.items.push(x); m.set(k, g);
+  }
+  const named = (list, add) => { const n = {}; for (const g of list) n[g.name] = (n[g.name] || 0) + 1; for (const g of list) if (n[g.name] > 1) g.name += add(g); };
+  const part = (g, i) => (g.key.startsWith('?|') ? '' : g.key.split('|')[i]);
+  named([...m.values()], (g) => (g.type ? ` · ${TARGET_TYPES[g.type]}` : ''));
+  named([...m.values()], (g) => ` · answered by ${groupName(db, g.group)}`);
+  named([...m.values()], (g) => [part(g, 2) && ` · ${deptName(db, part(g, 2))}`, part(g, 3) && ` · ${CLASS_TYPES[part(g, 3)] || part(g, 3)}`].filter(Boolean).join(''));
+  return [...m.values()].sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type) || order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
 }

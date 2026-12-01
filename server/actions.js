@@ -1449,7 +1449,6 @@ export const actions = {
         lowItem: number(p.lowItem, 'Low question line', 1, top),
         decimals: number(p.decimals, 'Decimal places', 0, 4),
         missingGroup: ['reweight', 'incomplete'].includes(p.missingGroup) ? p.missingGroup : fail('Choose what happens when an evaluator group is missing.'),
-        minAnonymity: number(p.minAnonymity, 'Minimum students for comments', 0, 50),
         autoRelease: p.autoRelease === true,
         approvalMode: ['all', 'any', 'count'].includes(p.approvalMode) ? p.approvalMode : fail('Choose how many VPs must approve.'),
         approvalCount: number(p.approvalCount ?? 1, 'Number of VPs', 1, 20),

@@ -8,7 +8,7 @@ import { Card, Select, Badge, Tabs, useTab, ask } from '../ui';
 
 const FIELD = {
   participationRule: 'Participation rule', participationPercent: 'Participation %', participationMin: 'Minimum answers (no rule)', scaleMax: 'Final rating scale', bands: 'What each rating means', lowItem: 'Low question line',
-  decimals: 'Decimal places', missingGroup: 'Missing evaluator group', minAnonymity: 'Minimum students for comments',
+  decimals: 'Decimal places', missingGroup: 'Missing evaluator group',
   approvalMode: 'VP approvals needed', approvalCount: 'Number of VPs', autoRelease: 'Release by itself after VP approval',
 };
 const show = (k, v) => {
@@ -105,11 +105,9 @@ export default function Policy() {
 
         </>}
         {tab === 'release' && <>
-        <h4>Confidentiality and release</h4>
-        <div className="row">
-          <label className="inline">Show students' comments about a teacher only when at least <input type="number" min="0" max="50" className="tiny" value={f.minAnonymity} onChange={(e) => set('minAnonymity', Number(e.target.value))} /> students answered</label>
-        </div>
-        <p className="muted small">With very few answers, a comment could be traced to one student, so it is hidden from the teacher, the dean and the VP. Students' submission times are never shown outside HR.</p>
+        <h4>Comments</h4>
+        <p className="muted small">Every comment is shown word for word in the person's results, however few students answered, and never with the name of who wrote it. Students' submission times are never shown outside HR. (Periods evaluated before this keep the minimum of students they had.)</p>
+        <h4>Release</h4>
         <div className="row">
           <label className="inline">VP approvals needed before release to faculty
             <Select value={f.approvalMode} onChange={(v) => set('approvalMode', v)}>

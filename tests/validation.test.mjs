@@ -112,11 +112,11 @@ try {
     return { closed, openWithAnswers: open, next, version: r.data.result?.version };
   });
   await tc('TC-23', 'Policy governance', 'A policy change without a reason', 'HTTP 400', async () => `HTTP ${(await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, lowItem: 2.8 }, reason: '' })).status}`);
-  await tc('TC-24', 'Confidentiality', 'A released period with the minimum at 50, then at 2: does the teacher see the student comments?', ['hidden', 'shown'], async () => {
-    await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5], minAnonymity: 50 }, reason: 'Validation test: anonymity' });
+  await tc('TC-24', 'Confidentiality (FR14)', 'A released period evaluated under the earlier minimum of 50 students, then a period without it: does the teacher see the student comments, word for word?', ['hidden', 'shown'], async () => {
+    await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5] }, reason: 'Validation test: anonymity' });
     const { buildSeed: seed } = await import('../src/lib/seed.js'), { viewFor: view } = await import('../server/view.js'), { encryptText } = await import('../server/secrets.js');
-    return [50, 2].map((minAnonymity) => {
-      const d = seed(), p = d.periods.find((x) => x.id === 'p4'); Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: { ...L.DEFAULT_POLICY, minAnonymity } });
+    return [50, null].map((minAnonymity) => {
+      const d = seed(), p = d.periods.find((x) => x.id === 'p4'); Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: { ...L.DEFAULT_POLICY, ...(minAnonymity && { minAnonymity }) } });
       for (const t of d.tasks) if (t.response) t.response.comment = t.periodId === 'p4' && t.group === 'ST' ? encryptText('A comment') : null;
       const st = view(d, d.users.find((u) => u.id === 'fac_a1')).tasks.filter((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1' && t.response);
       return st.length && st.every((t) => t.response.comment == null) ? 'hidden' : 'shown';
@@ -267,8 +267,11 @@ try {
   /* ---------------- Part D: ideas from similar systems ---------------- */
   const C = await import('../src/lib/comments.js');
   const COMMENTS = ['Very clear explanation and approachable.', 'Always late and does not return our quizzes.', 'Magaling magturo pero minsan late.', 'Hindi malinaw ang paliwanag.', 'She is never late and always prepared.', 'N/A'];
-  await tc('TC-49', 'Comment analysis (sentiment)', 'English, Filipino and Taglish comments, with "not/hindi" and "never late"', ['positive', 'negative', 'mixed', 'negative', 'positive', 'neutral'], () => COMMENTS.map((c) => C.analyzeComment(c).sentiment));
-  await tc('TC-50', 'Comment analysis (topics, suggestions)', '"Please give feedback on our work sooner." / "The lessons are clear and well prepared."', [{ suggestion: true, topics: ['feedback'] }, { suggestion: false, topics: ['clarity', 'preparation'] }], () => ['Please give feedback on our work sooner.', 'The lessons are clear and well prepared.'].map((c) => { const a = C.analyzeComment(c); return { suggestion: a.suggestion, topics: a.topics }; }));
+  await tc('TC-49', 'Comment topics', 'English, Filipino and Taglish comments: what each one mentions', [['clarity', 'approach'], ['feedback', 'punctuality'], ['clarity', 'punctuality'], ['clarity'], ['punctuality', 'preparation'], []], () => COMMENTS.map((c) => C.topicsOf(c)));
+  await tc('TC-50', 'Comment topics', 'A sarcastic complaint ("Magaling talaga magturo para bumagsak."): what evalU says about it; and many comments summed up', { topics: ['clarity'], toneJudged: false, summary: { total: 6, first: 'Clarity of teaching (3)' } }, () => {
+    const s = C.summarizeTopics(COMMENTS);
+    return { topics: C.topicsOf('Magaling talaga magturo para bumagsak.'), toneJudged: Object.keys(C).some((k) => /sentiment|analyze/i.test(k)), summary: { total: s.total, first: `${s.topics[0].label} (${s.topics[0].count})` } };
+  });
 
   /* ---------------- Part E: algorithm-independent computation (computation modules) ---------------- */
   const LOW = { ST: 3.8, DEAN: 2.0, CHAIR: 3.6 }; // one low group
@@ -1176,6 +1179,44 @@ try {
     const def = o2.prepare("SELECT sql FROM sqlite_master WHERE name = 'answers'").get().sql, n = o2.prepare('SELECT count(*) n, sum(value) s FROM answers').get();
     o2.close();
     return { scale, value, max, ten, eleven, rebuilt: /BETWEEN 1 AND 10/.test(def), kept: `${n.n} rows, sum ${n.s}` };
+  });
+  /* ---------------- Part N: comments word for word ---------------- */
+  await tc('TC-149', 'FR14 comments', 'HR saves the rules with a minimum of 5 students for comments; a new period; a teacher with 1 student who commented in it', { kept: false, setting: false, shown: 'A comment' }, async () => {
+    const x = lab();
+    await x.run('setPolicy', { policy: { ...L.DEFAULT_POLICY, minAnonymity: 5, lowItem: 2.9 }, reason: 'Validation test: comments' });
+    const kept = 'minAnonymity' in (x.db.policies.at(-1).policy);
+    const p = x.db.periods.find((k) => k.id === 'p4');
+    Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: L.currentPolicy(x.db) });
+    const { viewFor: view } = await import('../server/view.js'), { encryptText } = await import('../server/secrets.js');
+    const mine = x.db.tasks.filter((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1');
+    mine.forEach((t, i) => { t.response = i === 0 ? { answers: { q: 3 }, weights: { q: 1 }, comment: encryptText('A comment'), submittedAt: '2026-11-01', instrumentId: null } : null; });
+    const seen = view(x.db, x.db.users.find((u) => u.id === 'fac_a1')).tasks.find((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1' && t.response?.comment);
+    return { kept, setting: 'minAnonymity' in L.DEFAULT_POLICY, shown: seen?.response.comment ?? 'hidden' };
+  });
+  await tc('TC-150', 'FR14 comments', 'A database from before: a closed period and an open one students answered in keep the minimum of 2; an open period nobody answered and a new database do not; the upgrade runs once', { closed: 2, openAnswered: 2, openEmpty: 0, fresh: 0, again: false }, async () => {
+    const x = lab(); delete x.db.settings.commentsWordForWord;
+    for (const p of x.db.periods) delete p.policy;
+    const empty = { id: 'pz', name: 'Empty', status: 'open', deadline: '2099-01-01', releaseStage: 'hr', approvals: [], policy: { ...L.DEFAULT_POLICY, minAnonymity: 2 } }; // its rules were saved with the minimum, nobody answered yet x.db.periods.push(empty);
+    upgradeData(x.db);
+    const snap = JSON.stringify(x.db.periods); upgradeData(x.db);
+    const fresh = lab(); upgradeData(fresh.db);
+    const min = (db, id) => L.commentMinimum(db.periods.find((p) => p.id === id));
+    return { closed: min(x.db, 'p1'), openAnswered: min(x.db, 'p4'), openEmpty: min(x.db, 'pz'), fresh: min(fresh.db, 'p1'), again: JSON.stringify(x.db.periods) !== snap };
+  });
+  await tc('TC-151', 'FR14 comments', 'Comments grouped by evaluation form: every comment once; every form named differently; one teacher with lecture and laboratory classes; two versions of the lecture form in one period', { all: true, distinct: true, teacher: ['lecture', 'laboratory'], versions: '1,2' }, () => {
+    const x = lab(), d = x.db, answered = d.tasks.filter((t) => t.response);
+    const forms = L.commentsByForm(d, answered);
+    const lecture = x.tool(), old = d.instruments.find((i) => i.id !== lecture.id && L.sameTool(i, lecture));
+    const labTool = d.instruments.find((i) => i.targetType === 'COLLEGE_FACULTY' && i.group === 'ST' && i.variant === 'lab' && i.active !== false);
+    const mine = answered.filter((t) => t.group === 'ST' && t.targetId === 'fac_a1').slice(0, 4).map((t) => ({ ...t, response: { ...t.response } }));
+    mine[0].response.instrumentId = labTool.id; mine[1].response.instrumentId = old.id; mine[2].response.instrumentId = lecture.id; mine[3].response.instrumentId = lecture.id;
+    const byTeacher = L.commentsByForm(d, mine);
+    return {
+      all: forms.reduce((a, g) => a + g.items.length, 0) === answered.length,
+      distinct: new Set(forms.map((g) => g.name)).size === forms.length,
+      teacher: byTeacher.map((g) => (g.key.endsWith('|lab') ? 'laboratory' : 'lecture')),
+      versions: [...byTeacher[0].versions].sort().join(','),
+    };
   });
 } finally {
   server.close();
