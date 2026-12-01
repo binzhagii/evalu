@@ -77,7 +77,8 @@ export function PlanCard({ plan, canManage }) {
       {plan.teacherNote && <p className="small"><span className="muted">{mine ? 'Your note' : `${who?.name}'s note`}:</span> "{plan.teacherNote}"</p>}
       {prog.next ? (
         <div className={`note small ${prog.change >= 0 ? 'ok' : 'warn'}`}>
-          <b>Next rating ({prog.next.name}): {fmt(prog.before)} → {fmt(prog.after)} ({prog.change >= 0 ? '+' : ''}{prog.change.toFixed(2)})</b>
+          <b>Next rating ({prog.next.name}): {fmt(prog.beforeOnNext)} → {fmt(prog.after)} ({prog.change >= 0 ? '+' : ''}{prog.change.toFixed(2)})</b>
+          {prog.rescaled && <div className="muted">The two periods have different final rating scales: the earlier rating ({fmt(prog.before)}) is shown converted to the later one's scale.</div>}
           {prog.areas.length > 0 && <ul>{prog.areas.map((a) => (
             <li key={a.area}>{a.area}: {a.before == null ? '—' : a.before.toFixed(2)} → {a.after == null ? 'not rated' : a.after.toFixed(2)}{a.before != null && a.after != null ? (a.after > a.before ? ' (better)' : a.after < a.before ? ' (lower)' : ' (same)') : ''}</li>
           ))}</ul>}

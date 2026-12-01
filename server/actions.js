@@ -4,7 +4,7 @@
 import {
   GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, needsDept, uid, userById, periodById, targetType, defaultEvaluatorGroups, groupName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
-  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES,
+  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
   evaluatorGroups, groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, asPercentages, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
 } from '../src/lib/logic.js';
@@ -44,14 +44,14 @@ const period = (db, id) => find(db.periods, id, 'Evaluation period');
 const instrument = (db, id) => find(db.instruments, id, 'Form');
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-/** Keep only answers for this form's items, each a whole number 1–4 (UB's 4-point scale). */
+/** Keep only answers for this form's items, each a whole number from 1 to the tool's highest rating (4 on UB's tools). */
 function cleanAnswers(answers, ins) {
-  const out = {};
+  const out = {}, max = toolMax(ins);
   if (answers && typeof answers === 'object') {
     for (const it of ins.items) {
       const v = answers[it.criterionId];
       if (v == null) continue;
-      if (!Number.isInteger(v) || v < 1 || v > MAX_RATING) fail(`Each answer must be a rating from 1 to ${MAX_RATING}.`);
+      if (!Number.isInteger(v) || v < 1 || v > max) fail(`Each answer must be a rating from 1 to ${max}.`);
       out[it.criterionId] = v;
     }
   }
@@ -316,6 +316,7 @@ export const actions = {
         answers: clean,
         weights: effectiveWeights(ins), // fixed at submission (category and item weights)
         instrumentId: ins.id,           // the form version answered
+        max: toolMax(ins),              // its highest rating: scores are put on the final scale from it
         comment: c ? encryptText(c) : null,
         submittedAt: new Date().toISOString(),
       };
@@ -1123,6 +1124,26 @@ export const actions = {
       i.name = text(name, 'Tool name', 120).replace(UB_FORM_MARK, '').trim() || fail('Tool name is required.');
     },
   },
+  /**
+   * The ratings of a draft tool: 1 to max (2 to 10) and a word for each (only the lowest and the highest are needed).
+   * Answers are put on the final scale when ratings are computed, so tools with different scales can be combined.
+   */
+  setFormScale: {
+    roles: HR,
+    run(db, { instrumentId, max, words }) {
+      const i = editableForm(db, instrumentId);
+      const m = Number(max);
+      if (!Number.isInteger(m) || m < SCALE_LOWEST || m > SCALE_HIGHEST) fail(`The highest rating must be a whole number from ${SCALE_LOWEST} to ${SCALE_HIGHEST}.`);
+      const list = Array.isArray(words) ? words : startingWords(i, m);
+      if (list.length !== m) fail(`Give one word (or nothing) for each rating from 1 to ${m}.`);
+      const w = list.map((x, k) => (x == null || x === '' ? '' : text(x, `The word for ${k + 1}`, 60)));
+      const plain = { ...i, scale: undefined };
+      // 1-4 with UB's words is the starting scale: nothing to keep
+      if (m === MAX_RATING && JSON.stringify(w) === JSON.stringify(scaleOf(plain))) delete i.scale;
+      else i.scale = { max: m, words: w };
+      return { max: m };
+    },
+  },
   /** Type a new indicator straight into a part. The same wording in the question bank is reused, so results can be compared. */
   addNewFormItem: {
     roles: HR,
@@ -1415,14 +1436,17 @@ export const actions = {
       if (baseVersion != null && (now?.version || 0) !== baseVersion) fail(`${now?.byName || 'Someone'} saved the rules (version ${now?.version}) after you opened this page. Reload the page to see their change, then make yours again.`, 409);
       const why = text(reason, 'Reason for the change', 500);
       if (why.length < 5) fail('Write a short reason for the change (for example, "HRMC memo of 2026-11-20").');
-      const bands = Array.isArray(p.bands) ? p.bands.map((b, i) => number(b, ['Outstanding', 'Satisfactory', 'Fair'][i] + ' starts at', 1, 4)) : fail('Enter the rating bands.');
+      const top = p.scaleMax == null ? MAX_RATING : number(p.scaleMax, 'The highest final rating', SCALE_LOWEST, SCALE_HIGHEST);
+      if (!Number.isInteger(top)) fail('The highest final rating must be a whole number.');
+      const bands = Array.isArray(p.bands) ? p.bands.map((b, i) => number(b, ['Outstanding', 'Satisfactory', 'Fair'][i] + ' starts at', 1, top)) : fail('Enter the rating bands.');
       if (bands.length !== 3 || !(bands[0] > bands[1] && bands[1] > bands[2])) fail('The rating bands must go down: Outstanding > Satisfactory > Fair.');
       const next = {
         participationRule: ['more', 'atleast', 'none'].includes(p.participationRule) ? p.participationRule : fail('Choose when a class counts.'),
         participationPercent: number(p.participationPercent, 'Participation %', 1, p.participationRule === 'more' ? 99 : 100),
         participationMin: Math.round(number(p.participationMin ?? 1, 'Minimum number of answers', 1, 50)),
+        scaleMax: top,
         bands,
-        lowItem: number(p.lowItem, 'Low item cutoff', 1, 4),
+        lowItem: number(p.lowItem, 'Low question line', 1, top),
         decimals: number(p.decimals, 'Decimal places', 0, 4),
         missingGroup: ['reweight', 'incomplete'].includes(p.missingGroup) ? p.missingGroup : fail('Choose what happens when an evaluator group is missing.'),
         minAnonymity: number(p.minAnonymity, 'Minimum students for comments', 0, 50),
@@ -1454,7 +1478,7 @@ export const actions = {
     run(db, { csv }) {
       if (typeof csv !== 'string' || !csv.trim()) fail('Paste the records first.');
       if (csv.length > 500000) fail('Too many rows at once. Import them in parts.');
-      const errors = [];
+      const errors = [], top = finalMax(currentPolicy(db));
       let added = 0;
       csv.split(/\r?\n/).forEach((line, i) => {
         if (!line.trim()) return;
@@ -1465,9 +1489,9 @@ export const actions = {
         if (!u || !isEvaluatee(u)) return errors.push(`Row ${n}: "${who}" is not an evaluated person's account.`);
         if (!label) return errors.push(`Row ${n}: the period label is missing.`);
         const v = Number(score);
-        if (!Number.isFinite(v) || v < 1 || v > MAX_RATING) return errors.push(`Row ${n}: the final score must be from 1 to ${MAX_RATING}.`);
+        if (!Number.isFinite(v) || v < 1 || v > top) return errors.push(`Row ${n}: the final score must be from 1 to ${top}.`);
         if (db.pastResults.some((r) => r.userId === u.id && r.periodLabel.toLowerCase() === label.toLowerCase())) return errors.push(`Row ${n}: ${u.name} already has a record for "${label}".`);
-        db.pastResults.push({ id: uid('pr'), userId: u.id, periodLabel: label.slice(0, 80), final: Math.round(v * 100) / 100, note: rest.join(', ').slice(0, 200) || null, importedAt: new Date().toISOString() });
+        db.pastResults.push({ id: uid('pr'), userId: u.id, periodLabel: label.slice(0, 80), final: Math.round(v * 100) / 100, note: rest.join(', ').slice(0, 200) || null, importedAt: new Date().toISOString(), ...(top !== MAX_RATING && { scaleMax: top }) });
         added++;
       });
       return { added, errors: errors.slice(0, 50), errorCount: errors.length };
@@ -1598,6 +1622,7 @@ export function describeAction(name, args, db, result) {
   if (name === 'followAllDepartments') return `${TARGET_TYPES[args.targetType]}: ${deptName(db, args.dept)} would follow all departments again · basis: ${args.basis}`;
   if (name === 'addGroupWithFormula') return `${TARGET_TYPES[args.targetType]} ← ${result?.name} (formula draft v${result?.version})`;
   if (name === 'discardForm') return `discarded: ${result?.discarded}`;
+  if (name === 'setFormScale') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${i?.version || 1} · ratings 1 to ${result?.max}`; }
   if (name === 'useForm') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${result?.version} · ${result?.scheduled ? 'starts with the next evaluation period' : 'in use'}`; }
   if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${TARGET_TYPES[f.targetType]}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
   if (name === 'createPeriod' && result?.started?.length) return `name: ${args.name} · formula(s) started with this period: ${result.started.join(', ')}`;

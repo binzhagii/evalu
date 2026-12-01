@@ -171,6 +171,7 @@ You can also add a section by hand.
 
 #### Forms
 - **UB's own evaluation tools** are built in (from the Word, Excel and PDF files in `templates and for printing pdf/`), with the same categories, weights and questions. They use UB's **4-point scale**: 4 Extensively demonstrated, 3 Adequately demonstrated, 2 Fairly demonstrated, 1 Not demonstrated (non-teaching: 4 Excellent, 3 Good, 2 Fair, 1 Poor). "Points" items on the Dean's tools (outreach, linkages, seminars, research) show their own words for each rating.
+- **Rating scales**: HR can give a tool another scale in its draft (**Rating scale → Change**): the highest rating from 2 to 10 (the lowest is always 1) and a word for each rating (the lowest and highest are needed). A version people answered keeps its scale. Final ratings have their own scale under **Evaluation rules → Rating meanings** (1 to 4 to start); changing it converts the meanings and the low question line for HR to check, and an open period somebody already answered in keeps its scale.
   | Tool | Used for |
   | --- | --- |
   | Faculty by the Students (Lecture) / Grade 4-12 | students of college / Basic Ed classes |
@@ -301,7 +302,7 @@ To start over afterwards, sign in as HR and click **Reset simulated data** under
 
 ## How scores are calculated
 
-1. Each evaluation gets a weighted average of its ratings (1–4), using the form's category and item weights.
+1. Each evaluation gets a weighted average of its ratings, using the form's category and item weights. When the tool's scale is not the final scale, the average is converted so that the lowest rating stays the lowest and the highest stays the highest (8 of 10 = 3.33 of 4). A tool on the final scale (UB's tools: 1 to 4) is not changed.
 2. **Students**: a class counts only if it reached the **participation rule**: more than 50% of the class to start with (26 of 50, the same as half plus one). HR can change the percentage, use "at least", or remove the rule (Evaluation rules). Qualifying classes are averaged. Several program chairs are averaged too.
 3. The groups (Students, Dean, Program Chair…) are combined with the **rating formula** in force for that period (set by HR under Scoring & calculation; no formula is built into the program).
 4. If a group has **no valid result**, its weight is **removed from the denominator** (no dean → computed over 60%).
@@ -364,7 +365,7 @@ Requirements from Chapter 3, Tables 8 and 9.
 | FR20 | Log who viewed, changed or released each result | HR → Audit log |
 | FR21 | Keep history; hold results imported from 2022 | Reports → Earlier records (import); My results |
 | NFR1 | Works directly on mobile phones | Phone layout, no redirects |
-| NFR2 | Simple forms | One question per row, 4-point buttons (4 → 1, like the paper tools), save and continue later |
+| NFR2 | Simple forms | One question per row, one button per rating (4 → 1 like the paper tools, or the tool's own scale up to 10), save and continue later |
 | NFR3 | Correct weighted ratings | Automated tests (`npm test`) check the rules |
 | NFR4 | 20,000 students without lag | Not tested at that scale (outside the study's scope, Chapter 2) |
 | NFR5 | Faculty never see which student rated them | Evaluator names removed by the server |

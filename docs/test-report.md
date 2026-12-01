@@ -1,8 +1,8 @@
 # evalU validation test report
 
-Run: 2026-12-01T07:50:33.025Z · Node v22.22.0 · code version 68a4f09 · fresh test database with the sample data
+Run: 2026-12-01T14:45:44.491Z · Node v22.22.0 · code version 58a7522 · fresh test database with the sample data
 
-**Result: 142 of 142 test cases passed.**
+**Result: 148 of 148 test cases passed.**
 
 Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.
 Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;
@@ -152,5 +152,11 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-140 | Emails | The account email: the address, what it says; a person who already signed in is not sent it; the sample data reset clears the outbox | {"says":true,"skipped":true,"cleared":0} | {"says":true,"skipped":true,"cleared":0} | PASS |
 | TC-141 | Rules | No active VP: send the results to the VPs, release to faculty; add an evaluation to a closed period; save the rules with an old version; save a formula draft someone else changed | {"toVps":false,"toFaculty":false,"closed":false,"oldRules":false,"oldDraft":false} | {"toVps":false,"toFaculty":false,"closed":false,"oldRules":false,"oldDraft":false} | PASS |
 | TC-142 | Reopened period | A period answered on version 1 of the students' tool; after closing, version 2 is put in use; the period is reopened: the evaluations not answered yet | {"pinned":"version 1","newPeriods":"version 2"} | {"pinned":"version 1","newPeriods":"version 2"} | PASS |
+| TC-143 | Rating scales | Put on a 1-4 final scale: 8 of 10, 4 of 5, 1 of 10, 10 of 10, 3.50 of 4; and 3.50 of 4 on a 1-10 scale | [3.33,3.25,1,4,3.5,8.5] | [3.33,3.25,1,4,3.5,8.5] | PASS |
+| TC-144 | Rating scales | One period: students answer a 1-10 tool (8), the Dean a 1-5 tool (4), the Chair a 1-4 tool (3.40); 40/40/20 | {"ST":3.33,"DEAN":3.25,"CHAIR":3.4,"final":3.31} | {"ST":3.33,"DEAN":3.25,"CHAIR":3.4,"final":3.31} | PASS |
+| TC-145 | Rating scales | Final ratings 1 to 10 (bands 8.50 / 7.00 / 5.50): the same 1-4 answers as TC-07; 8.60 and 6.90 in words; the bands table; a question at 3.40 of 4 with the low line at 8.00 | {"final":8.56,"words":["Outstanding","Fair"],"top":"8.50 - 10.00","item":{"score":8.2,"low":false}} | {"final":8.56,"words":["Outstanding","Fair"],"top":"8.50 - 10.00","item":{"score":8.2,"low":false}} | PASS |
+| TC-146 | Rating scales | HR sets a tool's scale: on the tool in use; 11; 1-10 without a word for 10; with words; back to 1-4 with UB's words; then a student answers 9, and 11 | {"inUse":false,"eleven":false,"needsWords":true,"saved":10,"back":"no scale kept","answered":10,"tooHigh":false} | {"inUse":false,"eleven":false,"needsWords":true,"saved":10,"back":"no scale kept","answered":10,"tooHigh":false} | PASS |
+| TC-147 | Rating scales | Evaluation rules: final scale 1 to 10 with bands 8.53 / 7.00 / 5.50 and low line 7.00; bands above 10; a scale of 11; the open period somebody answered in keeps 1-4 | {"saved":true,"bandsTooHigh":false,"eleven":false,"open":4,"next":10} | {"saved":true,"bandsTooHigh":false,"eleven":false,"open":4,"next":10} | PASS |
+| TC-148 | Rating scales | The database: a tool scale, an answer of 9 of 10 and its scale saved and read again; 10 accepted, 11 refused; a database from before (answers limited to 1-5) is rebuilt with every answer kept | {"scale":10,"value":9,"max":10,"ten":true,"eleven":false,"rebuilt":true,"kept":"3 rows, sum 9"} | {"scale":10,"value":9,"max":10,"ten":true,"eleven":false,"rebuilt":true,"kept":"3 rows, sum 9"} | PASS |
 
 Limits of this report: these are developer-run functional, security and integration tests on simulated data. They do not replace the stakeholder evaluation (ISO/IEC 25010 questionnaire) or confirmation of the rules by HRMC.

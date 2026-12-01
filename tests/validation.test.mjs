@@ -1103,6 +1103,80 @@ try {
     const now = L.formForTask(x.db, x.db.tasks.find((k) => k.id === t.id) || t), other = L.formForTask(x.db, { ...t, periodId: 'zz' });
     return { pinned: now?.id === v1.id ? 'version 1' : now?.id === v2.id ? 'version 2' : String(now?.id), newPeriods: other?.id === v2.id ? 'version 2' : String(other?.id) };
   });
+  /* ---------------- Part M: rating scales HR sets ---------------- */
+  const two = (v) => (v == null ? null : +v.toFixed(2));
+  await tc('TC-143', 'Rating scales', 'Put on a 1-4 final scale: 8 of 10, 4 of 5, 1 of 10, 10 of 10, 3.50 of 4; and 3.50 of 4 on a 1-10 scale', [3.33, 3.25, 1, 4, 3.5, 8.5], () =>
+    [[8, 10, 4], [4, 5, 4], [1, 10, 4], [10, 10, 4], [3.5, 4, 4], [3.5, 4, 10]].map(([v, a, b]) => two(L.convertScore(v, a, b))));
+  await tc('TC-144', 'Rating scales', 'One period: students answer a 1-10 tool (8), the Dean a 1-5 tool (4), the Chair a 1-4 tool (3.40); 40/40/20', { ST: 3.33, DEAN: 3.25, CHAIR: 3.4, final: 3.31 }, () => {
+    const db = scenario({ st: 8, dean: 4, chair: 3.4 });
+    for (const t of db.tasks) if (t.response) t.response.max = { ST: 10, DEAN: 5, CHAIR: 4 }[t.group];
+    const r = L.computeTarget(db, 'P', 'T');
+    return { ST: two(r.groups.ST.score), DEAN: two(r.groups.DEAN.score), CHAIR: two(r.groups.CHAIR.score), final: r.final };
+  });
+  await tc('TC-145', 'Rating scales', 'Final ratings 1 to 10 (bands 8.50 / 7.00 / 5.50): the same 1-4 answers as TC-07; 8.60 and 6.90 in words; the bands table; a question at 3.40 of 4 with the low line at 8.00', { final: 8.56, words: ['Outstanding', 'Fair'], top: '8.50 - 10.00', item: { score: 8.2, low: false } }, () => {
+    const policy = { ...L.DEFAULT_POLICY, scaleMax: 10, bands: [8.5, 7, 5.5], lowItem: 8 };
+    const item = L.itemStats([{ response: { answers: { q: 3.4 }, weights: { q: 1 } } }], policy.lowItem, 10)[0];
+    return { final: final({ policy }).final, words: [8.6, 6.9].map((x) => L.interpretation(x, false, policy)), top: L.bandTable(policy)[0][0], item: { score: two(item.score), low: item.low } };
+  });
+  await tc('TC-146', 'Rating scales', 'HR sets a tool\'s scale: on the tool in use; 11; 1-10 without a word for 10; with words; back to 1-4 with UB\'s words; then a student answers 9, and 11', { inUse: false, eleven: false, needsWords: true, saved: 10, back: 'no scale kept', answered: 10, tooHigh: false }, async () => {
+    const x = lab(), cur = x.tool();
+    const inUse = (await x.run('setFormScale', { instrumentId: cur.id, max: 10 })).ok;
+    const d = await x.run('reviseForm', { instrumentId: cur.id });
+    const eleven = (await x.run('setFormScale', { instrumentId: d.id, max: 11 })).ok;
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words: ['Poor', ...Array(9).fill('')] });
+    const needsWords = L.toolProblems(x.db.instruments.find((i) => i.id === d.id)).some((p) => /highest/.test(p));
+    const words = ['Poor', '', '', '', '', '', '', '', '', 'Excellent'];
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words });
+    const saved = L.toolMax(x.db.instruments.find((i) => i.id === d.id));
+    const d2 = await x.run('reviseForm', { instrumentId: cur.id }); // (refused: a draft exists) — use the first draft for 1-4 and back to 10
+    await x.run('setFormScale', { instrumentId: d.id, max: 4, words: L.scaleOf(cur) });
+    const back = x.db.instruments.find((i) => i.id === d.id).scale ? 'scale kept' : 'no scale kept';
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words });
+    // nobody answered the students' tool in the open period yet: it is used at once
+    for (const t of x.db.tasks) if (t.periodId === 'p4' && t.group === 'ST') t.response = null;
+    await x.run('useForm', { instrumentId: d.id });
+    const t = x.db.tasks.find((k) => k.periodId === 'p4' && k.group === 'ST' && L.formForTask(x.db, k)?.id === d.id);
+    const me = x.db.users.find((u) => u.id === t.evaluatorId), ins = L.formForTask(x.db, t);
+    const answers = (v) => Object.fromEntries(ins.items.map((it) => [it.criterionId, v]));
+    const tooHigh = (await x.run('submitEvaluation', { taskId: t.id, answers: answers(11) }, me)).ok;
+    await x.run('submitEvaluation', { taskId: t.id, answers: answers(9) }, me);
+    return { inUse, eleven, needsWords, saved, back: d2.ok ? 'second draft made' : back, answered: x.db.tasks.find((k) => k.id === t.id).response?.max, tooHigh };
+  });
+  await tc('TC-147', 'Rating scales', 'Evaluation rules: final scale 1 to 10 with bands 8.53 / 7.00 / 5.50 and low line 7.00; bands above 10; a scale of 11; the open period somebody answered in keeps 1-4', { saved: true, bandsTooHigh: false, eleven: false, open: 4, next: 10 }, async () => {
+    const x = lab(), base = { ...L.DEFAULT_POLICY, scaleMax: 10, bands: [8.53, 7, 5.5], lowItem: 7 };
+    const bandsTooHigh = (await x.run('setPolicy', { policy: { ...base, bands: [10.5, 7, 5.5] }, reason: 'Validation test' })).ok;
+    const eleven = (await x.run('setPolicy', { policy: { ...base, scaleMax: 11 }, reason: 'Validation test' })).ok;
+    const saved = (await x.run('setPolicy', { policy: base, reason: 'Validation test: a 1-10 scale' })).ok;
+    return { saved, bandsTooHigh, eleven, open: L.periodMax(x.db, 'p4'), next: L.finalMax(L.currentPolicy(x.db)) };
+  });
+  await tc('TC-148', 'Rating scales', 'The database: a tool scale, an answer of 9 of 10 and its scale saved and read again; 10 accepted, 11 refused; a database from before (answers limited to 1-5) is rebuilt with every answer kept', { scale: 10, value: 9, max: 10, ten: true, eleven: false, rebuilt: true, kept: '3 rows, sum 9' }, async () => {
+    const D = await import('../server/db.js');
+    const next = structuredClone(D.getDb());
+    const t = next.tasks.find((k) => k.response && Object.keys(k.response.answers).length), cid = Object.keys(t.response.answers)[0];
+    const ins = next.instruments.find((i) => i.id === t.response.instrumentId) || next.instruments[0];
+    ins.scale = { max: 10, words: ['Poor', ...Array(8).fill(''), 'Excellent'] };
+    t.response.answers[cid] = 9; t.response.max = 10;
+    D.save(next);
+    const scale = JSON.parse(sql.prepare('SELECT scale FROM instruments WHERE id = ?').get(ins.id).scale).max;
+    const value = sql.prepare('SELECT value FROM answers WHERE task_id = ? AND criterion_id = ?').get(t.id, cid).value;
+    const max = sql.prepare('SELECT scale_max FROM responses WHERE task_id = ?').get(t.id).scale_max;
+    const tryValue = (v) => { try { sql.prepare('UPDATE answers SET value = ? WHERE task_id = ? AND criterion_id = ?').run(v, t.id, cid); return true; } catch { return false; } };
+    const ten = tryValue(10), eleven = tryValue(11); tryValue(9);
+    // an old database: only the two tables that matter, the way they were
+    const old = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-oldscale-'));
+    const { DatabaseSync } = await import('node:sqlite');
+    const o = new DatabaseSync(path.join(old, 'evalu.db'));
+    o.exec(`CREATE TABLE responses (task_id TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, instrument_id TEXT, comment TEXT);
+      CREATE TABLE answers (task_id TEXT NOT NULL REFERENCES responses(task_id) ON DELETE CASCADE, criterion_id TEXT NOT NULL, value INTEGER NOT NULL CHECK (value BETWEEN 1 AND 5), weight REAL NOT NULL, PRIMARY KEY (task_id, criterion_id));
+      INSERT INTO responses VALUES ('a', '2025-01-01', NULL, NULL);
+      INSERT INTO answers VALUES ('a', 'q1', 4, 1), ('a', 'q2', 3, 1), ('a', 'q3', 2, 1);`);
+    o.close();
+    execSync('node -e "await import(\'./server/db.js\')"', { env: { ...process.env, EVALU_DATA_DIR: old }, stdio: 'pipe' });
+    const o2 = new DatabaseSync(path.join(old, 'evalu.db'));
+    const def = o2.prepare("SELECT sql FROM sqlite_master WHERE name = 'answers'").get().sql, n = o2.prepare('SELECT count(*) n, sum(value) s FROM answers').get();
+    o2.close();
+    return { scale, value, max, ten, eleven, rebuilt: /BETWEEN 1 AND 10/.test(def), kept: `${n.n} rows, sum ${n.s}` };
+  });
 } finally {
   server.close();
 }

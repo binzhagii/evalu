@@ -3,7 +3,7 @@ import { useApp } from '../lib/store';
 import { analyzeComment, summarizeComments, SENTIMENT_LABEL, TOPICS } from '../lib/comments';
 import {
   TARGET_TYPES, computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
-  itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts,
+  itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax,
 } from '../lib/logic';
 import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs } from '../ui';
 import { ReleaseSteps } from './Overview';
@@ -119,7 +119,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
   const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId);
   const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => s.section.id));
   const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(t.sectionId)));
-  const shown = hasFinal(res);
+  const shown = hasFinal(res), top = periodMax(db, periodId);
   return (
     <div className="result">
       <div className="result-head">
@@ -130,7 +130,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
         </div>
         <div className={`score-box ${shown ? '' : 'none'}`}>
           <span className="score-num">{shown ? fmt(res.final) : '—'}</span>
-          <span className="muted">{res.status === 'complete' ? 'final score / 4' : res.status === 'reweighted' ? 'final score / 4 · one group had no rating' : STATUS_TEXT[res.status]}</span>
+          <span className="muted">{res.status === 'complete' ? `final score / ${top}` : res.status === 'reweighted' ? `final score / ${top} · one group had no rating` : STATUS_TEXT[res.status]}</span>
           {shown && res.margin && <span className="score-margin" title="95% margin of error: the rating would very likely stay in this range if other students of the same classes had answered">{res.margin.moe < 0.005 ? 'exact: everyone answered' : `± ${res.margin.moe.toFixed(2)} · ${res.margin.confidence.toLowerCase()} confidence`}</span>}
         </div>
       </div>
@@ -142,7 +142,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
         {Object.entries(res.groups).map(([g, v]) => (
           <div key={g} className="meter-row big">
             <span><b>{groupName(db, g)}</b> <span className="muted">{v.weight == null ? (res.formula?.method === 'CUSTOM' ? 'in the custom formula' : 'weight not set') : `counts ${v.weight}%`} · {v.responded}/{v.required} responses{v.score != null && v.moe != null ? (v.moe === 0 ? ' · everyone answered' : ` · ± ${v.moe.toFixed(2)}`) : ''}</span></span>
-            <Meter value={v.score == null ? 0 : v.score / 4} tone="brand" />
+            <Meter value={v.score == null ? 0 : v.score / top} tone="brand" />
             <b>{fmt(v.score)}</b>
           </div>
         ))}
@@ -167,7 +167,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
           const ts = tasks.filter((t) => t.sectionId === s.section.id);
           return (
             <details key={s.section.id}><summary>Results per question · {s.section.code} {s.section.subject} <span className="muted">({s.responded} students)</span></summary>
-              <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem)} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
+              <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem, periodMax(db, periodId))} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
             </details>
           );
         })}
@@ -176,7 +176,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
           if (!ts.some((t) => t.response)) return null;
           return (
             <details key={g}><summary>Results per question · {groupName(db, g)} <span className="muted">({ts.filter((t) => t.response).length} evaluation{ts.filter((t) => t.response).length > 1 ? 's' : ''})</span></summary>
-              <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem)} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
+              <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem, periodMax(db, periodId))} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
             </details>
           );
         })}
@@ -213,7 +213,7 @@ export function DeptSummary({ db, periodId, dept }) {
         return (
           <div key={g} className={g === g1 ? undefined : 'paper-only'}>
             <h4>{groupName(db, g)} <span className="muted">· {ts.filter((t) => t.response).length} respondents</span></h4>
-            <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem)} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
+            <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem, periodMax(db, periodId))} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
           </div>
         );
       })}
@@ -262,7 +262,7 @@ export function PastRecords({ userId }) {
           <thead><tr>{!userId && <th>Name</th>}<th>Period</th><th>Final score</th><th>Note</th>{isHR && <th />}</tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}>
-              {!userId && <td>{userById(db, r.userId)?.name}</td>}<td>{r.periodLabel}</td><td><b>{fmt(r.final)}</b></td><td className="muted">{r.note || '—'}</td>
+              {!userId && <td>{userById(db, r.userId)?.name}</td>}<td>{r.periodLabel}</td><td><b>{fmt(r.final)}</b>{r.scaleMax && <span className="muted small"> of {r.scaleMax}</span>}</td><td className="muted">{r.note || '—'}</td>
               {isHR && <td><button className="ghost" onClick={async () => { if (await ask('Delete this imported record?', 'This earlier final score is removed from the records.', { ok: 'Delete record', danger: true })) act('deletePastResult', { id: r.id }); }}>Delete</button></td>}
             </tr>
           ))}</tbody>
@@ -384,12 +384,12 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
       const kinds = [...new Set(ts.map((t) => TARGET_TYPES[personIn(db, pid, userById(db, t.targetId)).type]))].join(', ');
       const catOf = categoryLookup(db, ts);
       const order = catOf?.order || {};
-      const stats = itemStats(ts, policyFor(db, pid).lowItem).sort((a, b) => (order[a.criterionId] ?? 999) - (order[b.criterionId] ?? 999));
+      const stats = itemStats(ts, policyFor(db, pid).lowItem, periodMax(db, pid)).sort((a, b) => (order[a.criterionId] ?? 999) - (order[b.criterionId] ?? 999));
       const rows = []; let last = null; let ci = 0; let n = 0;
       for (const x of stats) {
         const c = catOf?.(x.criterionId);
         if (catOf && c !== last) { rows.push({ cat: `${ROMAN_N[ci] || ci + 1}. ${c}` }); ci++; last = c; n = 0; }
-        rows.push([`${++n}. ${db.criteria.find((q) => q.id === x.criterionId)?.text || x.criterionId}`, twoDp(x.mean), x.n]);
+        rows.push([`${++n}. ${db.criteria.find((q) => q.id === x.criterionId)?.text || x.criterionId}`, x.max !== x.top ? `${twoDp(x.mean)} of ${x.max} (${twoDp(x.score)} of ${x.top})` : twoDp(x.mean), x.n]);
       }
       return { heading: `By the ${groupName(db, g)} · rating the ${kinds} · ${ts.length} respondent${ts.length === 1 ? '' : 's'}`, columns: ['Question', 'Average', 'Answers'], rows, num: false };
     });
@@ -466,7 +466,7 @@ export default function Reports() {
           <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score</th><th>Status</th></tr></thead>
           <tbody>{all.map((r) => (
             <tr key={r.targetId}><td><button className="link" onClick={() => { setTid(r.targetId); setTab('individual'); }}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td><td>{deptName(db, r.dept)}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / 4} tone="brand" /><b>{fmt(r.final)}</b></div></td>
+              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td>
               <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind="pending">{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
           ))}</tbody>
         </table>
@@ -549,7 +549,7 @@ export function DeptResults() {
           <thead><tr><th>Name</th><th>Type</th><th>Final score</th><th>Status</th></tr></thead>
           <tbody>{people.map((r) => (
             <tr key={r.targetId}><td><button className="link" onClick={() => setTid(r.targetId)}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / 4} tone="brand" /><b>{fmt(r.final)}</b></div></td><td>{STATUS_TEXT[r.status]}</td></tr>
+              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td><td>{STATUS_TEXT[r.status]}</td></tr>
           ))}</tbody>
         </table>
         {selected && people.some((r) => r.targetId === selected) && <ResultCard res={computeTarget(db, pid, selected)} db={db} periodId={pid} />}

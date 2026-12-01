@@ -119,9 +119,16 @@ export function RuleNote({ policy }) {
   );
 }
 
-/** FR15/FR19: per-item results: mean, number of answers and how many gave each rating 1–4. */
+/**
+ * FR15/FR19: per-item results: mean, number of answers and how many gave each rating (1 to the tool's highest).
+ * The average is on the tool's own scale; when the final scale is different, the converted average is shown too.
+ */
 export function ItemTable({ rows, criteria, categoryOf }) {
   if (!rows.length) return <p className="muted">No answers to show.</p>;
+  const max = Math.max(...rows.map((r) => r.max || 4));
+  const other = rows.some((r) => r.top && (r.max || 4) !== r.top);
+  // the colour of each rating: red for the lowest … green for the highest, whatever the scale
+  const tone = (i, m) => (m === 4 ? i + 1 : Math.min(4, 1 + Math.round((i * 3) / (m - 1))));
   const text = (id) => criteria.find((c) => c.id === id)?.text || id;
   const order = categoryOf?.order;
   const sorted = order ? [...rows].sort((a, b) => (order[a.criterionId] ?? 999) - (order[b.criterionId] ?? 999))
@@ -138,16 +145,16 @@ export function ItemTable({ rows, criteria, categoryOf }) {
   const avg = (rs) => rs.reduce((t, r) => t + r.mean, 0) / rs.length;
   return (
     <table className="items">
-      <thead><tr><th>Question</th><th>Average</th><th>Answers</th><th className="dist-h">Ratings 1 · 2 · 3 · 4</th></tr></thead>
+      <thead><tr><th>Question</th><th>Average{other ? ` (1 to ${max})` : ''}</th><th>Answers</th><th className="dist-h">Ratings {max <= 6 ? Array.from({ length: max }, (_, k) => k + 1).join(' · ') : `1 to ${max}`}</th></tr></thead>
       <tbody>
         {cats.flatMap((c, ci) => [
           ...(categoryOf ? [<tr key={'c' + ci} className="cat-row"><td>{roman[ci] || ci + 1}. {c.name}</td><td><b>{fmt(avg(c.rows))}</b></td><td colSpan={2} className="muted">category average</td></tr>] : []),
           ...c.rows.map((r, n) => (
-            <tr key={r.criterionId} className={r.low ? 'low' : ''}>
-              <td>{categoryOf ? `${n + 1}. ` : ''}{text(r.criterionId)} {r.low && <Badge kind="overdue">below {(r.cut ?? LOW_ITEM).toFixed(2)}</Badge>}</td>
-              <td><b>{fmt(r.mean)}</b></td>
+            <tr key={r.key || r.criterionId} className={r.low ? 'low' : ''}>
+              <td>{categoryOf ? `${n + 1}. ` : ''}{text(r.criterionId)} {r.low && <Badge kind="overdue">below {(r.cut ?? LOW_ITEM).toFixed(2)}{r.top && (r.max || 4) !== r.top ? ` of ${r.top}` : ''}</Badge>}</td>
+              <td><b>{fmt(r.mean)}</b>{r.top && (r.max || 4) !== r.top && <span className="muted small"> = {fmt(r.score)} of {r.top}</span>}</td>
               <td>{r.n}</td>
-              <td><span className="dist">{r.dist.map((x, i) => <span key={i} title={`${x} rated ${i + 1}`} style={{ flexGrow: x || 0.0001 }} className={`d${i + 1}`}>{x || ''}</span>)}</span></td>
+              <td><span className="dist">{r.dist.map((x, i) => <span key={i} title={`${x} rated ${i + 1}`} style={{ flexGrow: x || 0.0001 }} className={`d${tone(i, r.dist.length)}`}>{x || ''}</span>)}</span></td>
             </tr>
           )),
         ])}

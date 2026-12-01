@@ -2,7 +2,8 @@
 // A tool in use is never edited directly: HR changes a draft, checks it, then uses it (server/actions.js).
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
-import { TARGET_TYPES, CLASS_TYPES, activeDepts, deptName, groupName, effectiveWeights, sameTool, toolName, toolsOfPeriod, toolParts, toolProblems, toolStatus } from '../lib/logic';
+import { TARGET_TYPES, CLASS_TYPES, activeDepts, deptName, groupName, effectiveWeights, sameTool, toolName, toolsOfPeriod, toolParts, toolProblems, toolStatus,
+  toolMax, scaleOf, finalMax, currentPolicy, convertScore, scaleText, startingWords, hasOwnWords, CONVERSION_WORDS, SCALE_LOWEST, SCALE_HIGHEST } from '../lib/logic';
 import { Card, Select, Badge, SaveInput, Empty, newestFirst, usePages, useNavArgs, useTab, Tabs, ask } from '../ui';
 import { QuestionList } from './Tasks';
 
@@ -207,7 +208,7 @@ function ToolPage({ ins, onOpen, onBack }) {
         <div className="form-about">
           <span><b>{TARGET_TYPES[ins.targetType]}</b>, rated by <b>{raters(db, ins)}</b></span>
           <span>Used for: {usedFor(db, ins)}</span>
-          <span>Version {ins.version || 1} · {ins.items.length} indicator{ins.items.length === 1 ? '' : 's'} · {isUb(ins) ? 'UB tool' : 'made in evalU'}</span>
+          <span>Version {ins.version || 1} · {ins.items.length} indicator{ins.items.length === 1 ? '' : 's'} · ratings {scaleText(toolMax(ins))} · {isUb(ins) ? 'UB tool' : 'made in evalU'}</span>
         </div>
         {usedIn.length > 0 && <p className="muted small">Used in: {usedIn.map(([p, n]) => `${p.name} (${periodCount(p, n)})`).join(' · ')}</p>}
         {draft && !isUb(ins) && <label className="field-block"><span className="muted small">Tool name</span><SaveInput className="wide" value={ins.name === 'custom' ? '' : ins.name} placeholder={toolName(db, ins)} onSave={(name) => act('renameForm', { instrumentId: ins.id, name })} /></label>}
@@ -227,6 +228,7 @@ function ToolPage({ ins, onOpen, onBack }) {
         </div>
       </Card>
 
+      <ScaleCard ins={ins} editable={draft} />
       {parts.map((p) => <PartCard key={p.name} ins={ins} part={p} parts={parts} editable={draft} weighted={weighted} />)}
       {!parts.length && <Card><Empty icon="form" title="No indicators yet">Add a part first, then type its indicators.</Empty></Card>}
 
@@ -238,6 +240,45 @@ function ToolPage({ ins, onOpen, onBack }) {
         <p className="muted small">A part's weight is shared by its indicators, so a part counts the same however many indicators it has.</p>
       </Card>
     </>
+  );
+}
+
+/** The tool's ratings: 1 to its highest, and a word for each. Only a draft can change them. */
+function ScaleCard({ ins, editable }) {
+  const { db, act } = useApp();
+  const max = toolMax(ins), words = scaleOf(ins), top = finalMax(currentPolicy(db));
+  const [f, setF] = useState(null); // { max, words } while HR changes them
+  const setMax = (m) => {
+    if (m === f.max) return;
+    const w = m === 4 ? startingWords(ins, 4) : Array(m).fill('');
+    if (m !== 4) { w[0] = f.words[0] || ''; w[m - 1] = f.words.at(-1) || ''; }
+    setF({ max: m, words: w });
+  };
+  const setWord = (k, v) => setF({ ...f, words: f.words.map((x, i) => (i === k ? v : x)) });
+  const save = async () => { if (await act('setFormScale', { instrumentId: ins.id, max: f.max, words: f.words.map((w) => w.trim()) })) setF(null); };
+  const ex = Math.max(2, max - 2);
+  return (
+    <Card title="Rating scale" actions={editable && !f && <button className="ghost" onClick={() => setF({ max, words: [...words] })}>Change</button>}>
+      {!f ? <>
+        <p><b>Ratings {scaleText(max)}</b>, {max} is the highest.{words.some(Boolean) && <span className="muted"> {words.map((w, k) => w && `${k + 1} = ${w}`).filter(Boolean).join(' · ')}</span>}</p>
+        {max !== top && <p className="muted small">Final ratings go from 1 to {top} (Evaluation rules). Answers on this tool are converted when ratings are computed, so that {CONVERSION_WORDS}: for example {ex} of {max} counts as {convertScore(ex, max, top).toFixed(2)} of {top}.</p>}
+      </> : <>
+        <div className="row">
+          <label className="inline">Highest rating <Select value={String(f.max)} onChange={(v) => setMax(Number(v))}>{Array.from({ length: SCALE_HIGHEST - SCALE_LOWEST + 1 }, (_, k) => SCALE_LOWEST + k).map((n) => <option key={n} value={n}>{n}{n === 4 ? " (UB's tools)" : ''}</option>)}</Select></label>
+          <span className="muted small">The lowest rating is always 1.</span>
+        </div>
+        <table className="policy-ex scale-words"><tbody>{Array.from({ length: f.max }, (_, k) => f.max - k).map((v) => (
+          <tr key={v}><td><b>{v}</b>{v === f.max ? ' (highest)' : v === 1 ? ' (lowest)' : ''}</td>
+            <td><input className="wide" maxLength={60} value={f.words[v - 1]} aria-label={`Word for rating ${v}`} placeholder={v === 1 || v === f.max ? 'Needed, e.g. ' + (v === 1 ? 'Poor' : 'Excellent') : 'Optional'} onChange={(e) => setWord(v - 1, e.target.value)} /></td></tr>
+        ))}</tbody></table>
+        {f.max !== top && <p className="muted small">Final ratings go from 1 to {top}. Answers on this tool will be converted so that {CONVERSION_WORDS}.</p>}
+        <div className="row">
+          <button disabled={!f.words[0]?.trim() || !f.words.at(-1)?.trim()} onClick={save}>Save scale</button>
+          <button className="ghost" onClick={() => setF(null)}>Cancel</button>
+          <span className="muted small">Only this draft changes. Versions people already answered keep their scale.</span>
+        </div>
+      </>}
+    </Card>
   );
 }
 
@@ -271,7 +312,7 @@ function PartCard({ ins, part, parts, editable, weighted }) {
       {part.items.length === 0 && <p className="muted">No indicators in this part yet.</p>}
       <ol className="form-qs">
         {part.items.map((it, k) => (
-          <Indicator key={it.criterionId} it={it} criterion={db.criteria.find((c) => c.id === it.criterionId)} share={sum ? eff[it.criterionId] / sum : 0}
+          <Indicator key={it.criterionId} it={it} criterion={db.criteria.find((c) => c.id === it.criterionId)} ins={ins} share={sum ? eff[it.criterionId] / sum : 0}
             editable={editable} first={k === 0} last={k === part.items.length - 1} parts={parts} part={part} run={run} />
         ))}
       </ol>
@@ -289,7 +330,7 @@ function PartCard({ ins, part, parts, editable, weighted }) {
 }
 
 /** One indicator: read it, or (in a draft) reword, move, reorder or remove it. */
-function Indicator({ it, criterion, share, editable, first, last, parts, part, run }) {
+function Indicator({ it, criterion, ins, share, editable, first, last, parts, part, run }) {
   const [edit, setEdit] = useState(null); // the text being typed
   const [to, setTo] = useState(part.name);
   const save = async () => {
@@ -313,7 +354,9 @@ function Indicator({ it, criterion, share, editable, first, last, parts, part, r
   return (
     <li className={editable ? 'tool-item' : undefined}>
       <div className="form-q-text">{criterion?.text}
-        {criterion?.levels && <div className="muted small">{criterion.levels.map((l, k) => `${k + 1} = ${l}`).join(' · ')}</div>}
+        {criterion?.levels && (hasOwnWords(ins, criterion)
+          ? <div className="muted small">{criterion.levels.map((l, k) => `${k + 1} = ${l}`).join(' · ')}</div>
+          : <div className="muted small">Its own words are for ratings 1 to {criterion.levels.length}, so on this tool it shows the tool's words.</div>)}
         <span className="muted small"> · counts {(share * 100).toFixed(1)}% of this tool</span>
       </div>
       {editable && (

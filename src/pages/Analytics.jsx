@@ -5,7 +5,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContai
 import { useApp } from '../lib/store';
 import {
   computeAll, canSeeAll, hasFinal, itemStats, sectionStats, targetsOf, targetsInDept, countedSections, personIn, policyFor, ruleWords, TARGET_TYPES, deptName, groupName,
-  formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel,
+  formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText,
 } from '../lib/logic';
 import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct } from '../ui';
 import { summarizeComments } from '../lib/comments';
@@ -36,13 +36,13 @@ function countedTasks(db, periodId, dept) {
 function itemMeans(db, periodId, dept) {
   const tasks = countedTasks(db, periodId, dept);
   const out = new Map();
-  for (const g of [...new Set(tasks.map((t) => t.group))]) for (const r of itemStats(tasks.filter((t) => t.group === g), policyFor(db, periodId).lowItem)) out.set(`${g}|${r.criterionId}`, { ...r, group: g });
+  for (const g of [...new Set(tasks.map((t) => t.group))]) for (const r of itemStats(tasks.filter((t) => t.group === g), policyFor(db, periodId).lowItem, periodMax(db, periodId))) out.set(`${g}|${r.key}`, { ...r, group: g });
   return out;
 }
 
 /** Average of the answers per form category (e.g. "Assessment of learners"), per evaluator group. */
 function categoryMeans(db, periodId, dept) {
-  const m = new Map();
+  const m = new Map(), top = periodMax(db, periodId);
   for (const t of countedTasks(db, periodId, dept)) {
     const ins = formOfTask(db, t);
     if (!ins) continue;
@@ -50,7 +50,7 @@ function categoryMeans(db, periodId, dept) {
     for (const [cid, v] of Object.entries(t.response.answers)) {
       const k = `${t.group}|${catOf.get(cid) || 'General'}`;
       const x = m.get(k) || { group: t.group, category: catOf.get(cid) || 'General', sum: 0, n: 0, people: new Set() };
-      x.sum += v; x.n++; x.people.add(t.targetId);
+      x.sum += convertScore(v, t.response.max || 4, top); x.n++; x.people.add(t.targetId); // on the final scale
       m.set(k, x);
     }
   }
@@ -61,7 +61,7 @@ function categoryMeans(db, periodId, dept) {
 function comparability(db, a, b) {
   const notes = [];
   const pa = policyFor(db, a.id), pb = policyFor(db, b.id);
-  for (const [k, label] of [['bands', 'rating bands'], ['participationRule', 'participation rule'], ['participationPercent', 'participation rule'], ['participationMin', 'participation rule'], ['decimals', 'rounding'], ['missingGroup', 'missing-group rule']]) {
+  for (const [k, label] of [['scaleMax', 'final rating scales'], ['bands', 'rating bands'], ['participationRule', 'participation rule'], ['participationPercent', 'participation rule'], ['participationMin', 'participation rule'], ['decimals', 'rounding'], ['missingGroup', 'missing-group rule']]) {
     if (JSON.stringify(pa[k]) !== JSON.stringify(pb[k])) notes.push(`different ${label}`);
   }
   if (JSON.stringify(a.rules) !== JSON.stringify(b.rules)) notes.push('different group weights');
@@ -96,8 +96,9 @@ function PeriodCompare({ db, periods, data, dept }) {
   const B = periods.find((p) => p.id === bSel) || periods.at(-1);
   const inDept = (r) => dept === 'ALL' || r.dept === dept;
   const before = new Map((data[A.id] || []).filter(inDept).map((r) => [r.targetId, r]));
+  const fromA = periodMax(db, A.id), toB = periodMax(db, B.id), on = (x) => convertScore(x, fromA, toB); // another final scale: A is shown on B's
   const rows = (data[B.id] || []).filter(inDept).filter((r) => before.has(r.targetId))
-    .map((r) => ({ r, a: before.get(r.targetId).final, b: r.final, d: +(r.final - before.get(r.targetId).final).toFixed(2) }))
+    .map((r) => ({ r, a: on(before.get(r.targetId).final), b: r.final, d: +(r.final - on(before.get(r.targetId).final)).toFixed(2) }))
     .sort((x, y) => x.d - y.d);
   const up = rows.filter((x) => x.d > 0).length, down = rows.filter((x) => x.d < 0).length;
   const notes = comparability(db, A, B);
@@ -110,6 +111,7 @@ function PeriodCompare({ db, periods, data, dept }) {
       {notes.length
         ? <div className="note warn"><b>Compare with care:</b> these periods used {notes.join(', ')}. A change in score may come from the rules, not from performance.</div>
         : <div className="note ok">These periods used the same policy, weights and form versions, so their scores are directly comparable.</div>}
+      {fromA !== toB && <p className="muted small">{A.name} had final ratings {scaleText(fromA)}; they are shown converted to {B.name}'s scale ({scaleText(toB)}).</p>}
       {rows.length === 0 ? <p className="muted">No one has a final rating in both periods.</p> : (
         <>
           <p className="muted">{rows.length} people with a final rating in both periods: <b>{up}</b> improved, <b>{down}</b> declined, {rows.length - up - down} unchanged. Largest declines first, so HR can see who may need support or training.</p>
@@ -158,9 +160,11 @@ export default function Analytics() {
   const userDept = (id) => db.users.find((u) => u.id === id)?.dept;
   const earlierRows = db.pastResults.filter((r) => dept === 'ALL' || userDept(r.userId) === dept);
   const earlierLabels = [...new Set(earlierRows.map((r) => r.periodLabel))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const topNow = finalMax(currentPolicy(db)); // periods with another final scale are put on today's
+  const rescaled = periods.some((p) => periodMax(db, p.id) !== topNow) || earlierRows.some((r) => (r.scaleMax || 4) !== topNow);
   const trend = [
-    ...earlierLabels.map((label) => ({ period: label, earlier: avg(earlierRows.filter((r) => r.periodLabel === label).map((r) => r.final)) })),
-    ...periods.map((p) => ({ period: p.name.replace(/ \(.*\)/, ''), score: avg((data[p.id] || []).filter(inDept).map((r) => r.final)) })),
+    ...earlierLabels.map((label) => ({ period: label, earlier: avg(earlierRows.filter((r) => r.periodLabel === label).map((r) => convertScore(r.final, r.scaleMax || 4, topNow))) })),
+    ...periods.map((p) => ({ period: p.name.replace(/ \(.*\)/, ''), score: avg((data[p.id] || []).filter(inDept).map((r) => convertScore(r.final, periodMax(db, p.id), topNow))) })),
   ];
 
   // rating distribution per department (with the period's bands)
@@ -196,7 +200,9 @@ export default function Analytics() {
     const hi = Math.max(...gs.map((g) => g.s)), lo = Math.min(...gs.map((g) => g.s));
     return { r, gs, gap: +(hi - lo).toFixed(2) };
   }).filter(Boolean).sort((a, b) => b.gap - a.gap);
-  const bigGaps = gaps.filter((g) => g.gap >= 0.5);
+  // a gap of 0.50 on UB's 1-4 scale; the same share of another final scale
+  const gapLine = +((0.5 * (finalMax(pol) - 1)) / 3).toFixed(2);
+  const bigGaps = gaps.filter((g) => g.gap >= gapLine);
 
   // what the comments are about (comment analysis)
   const plain = (c) => { const p = commentParts(c); return p ? (p.text ?? [p.plan, p.improve].filter(Boolean).join(' ')) : ''; };
@@ -206,7 +212,10 @@ export default function Analytics() {
   const idx = periods.findIndex((p) => p.id === pid);
   const nowItems = itemMeans(db, pid, dept);
   const before = idx > 0 ? itemMeans(db, periods[idx - 1].id, dept) : new Map();
-  const items = [...nowItems.entries()].map(([k, r]) => ({ ...r, prev: before.get(k)?.mean ?? null, consistent: r.low && before.get(k)?.low })).sort((a, b) => a.mean - b.mean);
+  // the same question in the period before (any tool scale), on this period's final scale
+  const beforeBy = new Map([...before.values()].map((r) => [`${r.group}|${r.criterionId}`, r]));
+  const prevTop = idx > 0 ? periodMax(db, periods[idx - 1].id) : null;
+  const items = [...nowItems.values()].map((r) => { const b = beforeBy.get(`${r.group}|${r.criterionId}`); return { ...r, prev: b ? convertScore(b.score, prevTop, r.top) : null, consistent: r.low && b?.low }; }).sort((a, b) => a.score - b.score);
 
   // key findings (descriptive)
   const findings = [];
@@ -224,7 +233,7 @@ export default function Analytics() {
   if (worstTopic) findings.push({ text: `In the written comments, "${worstTopic.label}" has the most negative or mixed remarks (${worstTopic.negative} of ${worstTopic.count}).`, action: 'Read those comments (Reports → All comments) and consider it for coaching or training.', from: 'What the comments are about' });
   const near = now.filter((r) => r.margin?.nearBand);
   if (near.length) findings.push({ text: `${near.length} of ${now.length} final ratings are close to a band limit (their margin of error crosses it), e.g. ${near[0].target.name} ${fmt(near[0].final)} ± ${near[0].margin.moe.toFixed(2)}.`, action: 'Use these with care for rewards or support; more student answers make them surer.', from: 'How sure are the results?' });
-  if (gaps.length) findings.push({ text: `${bigGaps.length} of ${gaps.length} people have a gap of 0.50 or more between evaluator groups.`, action: bigGaps.length ? 'Review these with the dean: the groups see the person differently (e.g. classroom vs. compliance).' : 'Evaluator groups broadly agree.', from: 'Evaluator agreement' });
+  if (gaps.length) findings.push({ text: `${bigGaps.length} of ${gaps.length} people have a gap of ${gapLine.toFixed(2)} or more between evaluator groups.`, action: bigGaps.length ? 'Review these with the dean: the groups see the person differently (e.g. classroom vs. compliance).' : 'Evaluator groups broadly agree.', from: 'Evaluator agreement' });
 
   const filters = (
     <span className="row" style={{ margin: 0 }}>
@@ -245,12 +254,13 @@ export default function Analytics() {
 
       {tab === 'time' && <Card title="Trend over time">
         <p className="muted">Average final rating per period. The dashed grey line shows earlier records imported by HR (from before evalU).</p>
-        <div className="chart"><ResponsiveContainer><LineChart data={trend}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis domain={[1, 4]} /><Tooltip /><Legend />
+        <div className="chart"><ResponsiveContainer><LineChart data={trend}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis domain={[1, topNow]} /><Tooltip /><Legend />
           <Line {...NO_ANIM} type="monotone" dataKey="score" name="evalU periods" stroke="#b3001b" strokeWidth={2} connectNulls />
           <Line {...NO_ANIM} type="monotone" dataKey="earlier" name="Earlier records (imported)" stroke="#6b6b6b" strokeWidth={2} strokeDasharray="5 4" connectNulls /></LineChart></ResponsiveContainer></div>
         <Source>
           <li>evalU periods: the average of the final ratings of everyone with a final rating, in periods released to you.</li>
           <li>Earlier records: final ratings HR imported from the Excel files (Reports → Earlier records). They were <b>not recomputed</b> by evalU, so their forms and weights may differ: compare with care.</li>
+          {rescaled && <li>Periods or records with another final rating scale are shown converted to today's ({scaleText(topNow)}), so that the lowest rating stays the lowest and the highest the highest.</li>}
           <li>A trend shows change over time; it does not explain the cause.</li>
         </Source>
       </Card>}
@@ -287,7 +297,7 @@ export default function Analytics() {
 
       {tab === 'ratings' && <Card title="Comparison across departments">
         <p className="muted">Average final rating per department ({period?.name}).</p>
-        <div className="chart"><ResponsiveContainer><BarChart data={compare}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="department" /><YAxis domain={[0, 4]} /><Tooltip /><Legend /><Bar {...NO_ANIM} dataKey="Average final rating" fill="#b3001b" /></BarChart></ResponsiveContainer></div>
+        <div className="chart"><ResponsiveContainer><BarChart data={compare}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="department" /><YAxis domain={[0, periodMax(db, pid)]} /><Tooltip /><Legend /><Bar {...NO_ANIM} dataKey="Average final rating" fill="#b3001b" /></BarChart></ResponsiveContainer></div>
         <table><thead><tr><th>Department</th><th>Average final rating</th><th>People with a final rating</th></tr></thead>
           <tbody>{compare.map((c) => <tr key={c.department}><td>{c.department}</td><td>{fmt(c['Average final rating'])}</td><td>{c.people}</td></tr>)}</tbody></table>
         <Source>
@@ -304,7 +314,7 @@ export default function Analytics() {
         )}
         {cats.length > 12 && <p><button className="ghost" onClick={() => setAllCats(!allCats)}>{allCats ? 'Show the 12 lowest' : `Show all ${cats.length} categories`}</button></p>}
         <Source>
-          <li>Every answer (1–4) in the evaluations that count, grouped by the category of its question on UB's form (e.g. "Management of the lesson").</li>
+          <li>Every answer in the evaluations that count, on the final rating scale ({scaleText(periodMax(db, pid))}), grouped by the category of its question on UB's form (e.g. "Management of the lesson").</li>
           <li>Average = mean of those answers (category weights are not applied here, so this is not the weighted score).</li>
           <li>Students' answers only from classes that reached the participation rule.</li>
         </Source>
@@ -327,13 +337,13 @@ export default function Analytics() {
       </Card>}
 
       {tab === 'comments' && <Card title="Do the evaluator groups agree?">
-        <p className="muted">Where the evaluator groups rate the same person differently ({period?.name}). A gap of 0.50 or more is flagged.</p>
+        <p className="muted">Where the evaluator groups rate the same person differently ({period?.name}). A gap of {gapLine.toFixed(2)} or more is flagged.</p>
         {gaps.length === 0 ? <p className="muted">No one was rated by two or more groups.</p> : (
           <table><thead><tr><th>Name</th><th>Ratings by group</th><th>Gap</th></tr></thead>
             <tbody>{gaps.slice(0, 15).map(({ r, gs, gap }) => (
               <tr key={r.targetId}><td>{r.target.name} <span className="muted small">· {TARGET_TYPES[r.type]}</span></td>
                 <td>{gs.map((g) => `${groupName(db, g.k)} ${fmt(g.s)}`).join(' · ')}</td>
-                <td>{gap >= 0.5 ? <Badge kind="overdue">{gap.toFixed(2)}</Badge> : gap.toFixed(2)}</td></tr>
+                <td>{gap >= gapLine ? <Badge kind="overdue">{gap.toFixed(2)}</Badge> : gap.toFixed(2)}</td></tr>
             ))}</tbody></table>
         )}
         <Source>
@@ -371,8 +381,8 @@ function Questions({ items, text, resetKey }) {
       <table className="items">
         <thead><tr><th>Question</th><th>Evaluator group</th><th>Average</th><th>Previous period</th><th>Answers</th><th>Flag</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.group + r.criterionId} className={r.low ? 'low' : ''}>
-            <td>{text(r.criterionId)}</td><td>{groupName(db, r.group)}</td><td><b>{fmt(r.mean)}</b></td><td>{fmt(r.prev)}</td><td>{r.n}</td>
+          <tr key={r.group + r.key} className={r.low ? 'low' : ''}>
+            <td>{text(r.criterionId)}</td><td>{groupName(db, r.group)}</td><td><b>{fmt(r.score)}</b>{r.max !== r.top && <span className="muted small"> ({fmt(r.mean)} of {r.max})</span>}</td><td>{fmt(r.prev)}</td><td>{r.n}</td>
             <td>{r.consistent ? <Badge kind="overdue">consistently low</Badge> : r.low ? <Badge kind="pending">low</Badge> : ''}</td>
           </tr>
         ))}</tbody>

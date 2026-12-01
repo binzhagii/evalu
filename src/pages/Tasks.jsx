@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { takeScannedClass } from './ClassQr';
 import { useApp } from '../lib/store';
-import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, MAX_RATING, targetType, hasPlanBoxes, commentParts, packComment, groupName, policyFor, notStarted, hasRule, ruleWords, neededResponses } from '../lib/logic';
+import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, hasOwnWords, toolMax, targetType, hasPlanBoxes, commentParts, packComment, groupName, policyFor, notStarted, hasRule, ruleWords, neededResponses } from '../lib/logic';
 import { Card, Badge, Avatar, Stat, Stats, Meter, Empty, Icon, dueText, pct } from '../ui';
 
 const MAX_COMMENT = 2000; // the server refuses longer comments
@@ -110,20 +110,21 @@ export function QuestionList({ ins, criteria, answers, errors = [], onAnswer }) 
     parts.at(-1).items.push({ it, n: i + 1 });
   });
   const showHeads = parts.length > 1 || parts[0]?.name !== 'General';
+  const max = toolMax(ins);
   return parts.map((p) => (
     <section key={p.items[0].it.criterionId} className="q-part">
       {showHeads && <h3 className="q-head">{p.name}{p.weight != null && <span className="muted"> · {p.weight}%</span>}</h3>}
       {p.items.map(({ it, n: i }) => {
         const words = ratingWords(ins, critOf(it.criterionId));
-        const own = words !== ratingWords(ins);
+        const own = hasOwnWords(ins, critOf(it.criterionId));
         return (
           <div key={it.criterionId} id={`q-${it.criterionId}`} className={`q ${errors.includes(it.criterionId) ? 'err' : ''} ${answers[it.criterionId] != null ? 'answered' : ''}`}>
             <div className="q-text"><span className="q-num">{i}</span>{crit(it.criterionId)}</div>
-            <div className={`rating ${own ? 'rating-own' : ''}`} role="radiogroup" aria-label={`Rating for item ${i}`}>
-              {Array.from({ length: MAX_RATING }, (_, k) => MAX_RATING - k).map((v) => (
-                <label key={v} className={answers[it.criterionId] === v ? 'on' : ''} title={words[v - 1]}>
+            <div className={`rating ${own ? 'rating-own' : ''} ${max > 5 ? 'rating-many' : ''}`} style={{ '--n': max }} role="radiogroup" aria-label={`Rating for item ${i}, from 1 to ${max}`}>
+              {Array.from({ length: max }, (_, k) => max - k).map((v) => (
+                <label key={v} className={answers[it.criterionId] === v ? 'on' : ''} title={words[v - 1] || String(v)}>
                   <input type="radio" name={it.criterionId} checked={answers[it.criterionId] === v} onChange={() => onAnswer(it.criterionId, v)} />
-                  <b>{v}</b><small>{words[v - 1]}</small>
+                  <b>{v}</b>{words[v - 1] && <small>{words[v - 1]}</small>}
                 </label>
               ))}
             </div>
@@ -186,8 +187,8 @@ function EvalForm({ taskId, onClose, onDone }) {
           </div>
         </div>
         <div className="meter-row"><span>{answered} of {ins.items.length} answered</span><Meter value={answered / ins.items.length} tone="brand" /></div>
-        <p className="muted">Rate each statement from <b>{MAX_RATING} (highest)</b> to <b>1 (lowest)</b>, like on the paper form. Your answers are private: the person you evaluate never sees your name.</p>
-        <div className="scale-key">{ratingWords(ins).map((w, i) => <span key={w}><b>{i + 1}</b> {w}</span>).reverse()}</div>
+        <p className="muted">Rate each statement from <b>{toolMax(ins)} (highest)</b> to <b>1 (lowest)</b>{toolMax(ins) === 4 ? ', like on the paper form' : ''}. Your answers are private: the person you evaluate never sees your name.</p>
+        <div className="scale-key">{ratingWords(ins).map((w, i) => w && <span key={i}><b>{i + 1}</b> {w}</span>).reverse()}</div>
         {task.group === 'ST' && hasRule(policyFor(db, task.periodId)) && <p className="muted">This class's evaluation counts only if {ruleWords(policyFor(db, task.periodId))} answers.</p>}
       </Card>
 
