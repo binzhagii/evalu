@@ -121,7 +121,8 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
   const [screen, setScreen] = useState(null); // 'add' (a group to this formula), 'group' (edit one), 'new' (create one)
   const [groupId, setGroupId] = useState(null);
   const [rev, setRev] = useState(0); // a group was added to the draft on the server: read the draft again
-  useEffect(() => { setF(working ? structuredClone(editable ? asPercentages(working.config) : working.config) : null); }, [working?.id, working?.status, rev]); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
+  const [baseEdits, setBaseEdits] = useState(0); // the draft as it was when read: saving checks nobody changed it in between
+  useEffect(() => { setF(working ? structuredClone(editable ? asPercentages(working.config) : working.config) : null); setBaseEdits(working?.meta?.log?.length || 0); }, [working?.id, working?.status, rev]); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
   const errs = f && editable ? validateFormula(f, { allowedGroups: formGroups(db, tt, { scheduled: true }), groupNames: names }) : [];
   const dirty = !!(editable && f && JSON.stringify(f) !== JSON.stringify(asPercentages(working.config)));
   useEffect(() => { onUnsaved(dirty); }, [dirty, onUnsaved]);
@@ -138,7 +139,7 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
     delete config.id; delete config.version; delete config.key; delete config.dept;
     if (await act('saveFormulaDraft', { targetType: tt, dept: dept || null, config })) { setPart('formula'); setMsg('Make your changes below, try them, then send them to the VP.'); }
   };
-  const save = async () => { const r = await act('saveFormulaDraft', { id: working.id, config: f }); if (r) { setRev((n) => n + 1); setMsg('Saved.'); } return !!r; };
+  const save = async () => { const r = await act('saveFormulaDraft', { id: working.id, config: f, baseEdits }); if (r) { setRev((n) => n + 1); setMsg('Saved.'); } return !!r; };
   const send = async () => {
     if (dirty && !(await save())) return;
     const basis = await ask('Send to the VP for approval?', 'Write where this rule comes from (the committee decision or memo).', { ok: 'Send to VP', input: 'e.g. Evaluation Tool Committee resolution no. 3, s. 2026' });

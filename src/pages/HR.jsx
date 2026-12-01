@@ -357,7 +357,7 @@ function NotEvaluated({ list, past }) {
   const save = async () => {
     setMsg('');
     if (!(await ask('Save the list of words?', `${lines.length ? lines.join('\n\n') : 'No class of this semester changes.'}\n\nClasses of earlier semesters stay as they were.`, { ok: 'Save' }))) return;
-    if (await act('setExemptWords', { words })) setMsg('Saved.');
+    if (await act('setExemptWords', { words, base: saved })) setMsg('Saved.');
   };
   const { rows, bar } = usePages(list, '', 10);
   return (
@@ -608,7 +608,7 @@ const AUDIT_LABEL = {
   setGroupWeight: 'Changed a weight', closePeriod: 'Closed a period', reopenPeriod: 'Reopened a period', createPeriod: 'Created a period',
   submitEvaluation: 'Submitted an evaluation', recordResultRequest: 'Released results through a dean', signIn: 'Signed in', signOut: 'Signed out',
   automaticReminders: 'Automatic reminders', resetData: 'Reset all data', showTempPassword: 'Viewed a temporary password',
-  setPolicy: 'Changed the evaluation policy', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
+  setPolicy: 'Changed the evaluation policy', firstPasswordList: 'Downloaded first passwords', resendAccountEmail: 'Sent an account email again', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
 };
 export function AuditLog() {
   const { user } = useApp();

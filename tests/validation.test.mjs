@@ -792,12 +792,12 @@ try {
     const c = (k) => x.db.sections.find((s) => s.code === k), out = { file: c('L1').classType, suggest: L.suggestClassType(x.db, c('L2')), lecture: L.suggestClassType(x.db, c('L3')), practicum: L.suggestClassType(x.db, c('L4')) };
     return { ...out, applied: (await x.run('applyClassTypes', { sectionIds: ['L2', 'L3'].map((k) => c(k).id) })).changed, unknown: u.errorCount };
   });
-  await tc('TC-110', 'Staff list', 'A dean, a chair with a comma in the name, an office head; an unknown position, a non-UB email, a dean in an office, somebody who has an account; temporary passwords are random', { created: 3, errors: 3, existing: 1, chair: 'Dela Cruz, Juan', random: true, checkedOnly: 0 }, async () => {
+  await tc('TC-110', 'Staff list', 'A dean, a chair with a comma in the name, an office head; an unknown position, a non-UB email, a dean in an office, somebody who has an account; the first password is each person ID', { created: 3, errors: 3, existing: 1, chair: 'Dela Cruz, Juan', firstIsId: true, checkedOnly: 0 }, async () => {
     const x = lab(); await x.run('addDepartment', { name: 'Registrar', kind: 'office' }); const n = x.db.users.length;
     const csv = 'name,UB email,position,department or office\nMaria Santos,msantos@ubaguio.edu,Dean,SIT\n"Dela Cruz, Juan",jdcruz@ubaguio.edu,Program Chair,SIT\nAna Reyes,areyes@ubaguio.edu,Office Head,Registrar\nX,x1@ubaguio.edu,Janitor,SIT\nY,y@gmail.com,Dean,SIT\nZ,z1@ubaguio.edu,Dean,Registrar\nDean A,dean_a@ubaguio.edu,Dean,SIT';
     await x.run('importStaff', { csv, preview: true }); const checkedOnly = x.db.users.length - n;
     const r = await x.run('importStaff', { csv });
-    return { created: r.created, errors: r.errorCount, existing: r.existing, chair: x.db.users.find((u) => u.username === 'jdcruz').name, random: new Set(r.passwords.map((p) => p.tempPassword)).size === 3 && r.passwords.every((p) => p.tempPassword.length >= 10 && !p.tempPassword.includes(p.username)), checkedOnly };
+    return { created: r.created, errors: r.errorCount, existing: r.existing, chair: x.db.users.find((u) => u.username === 'jdcruz').name, firstIsId: r.passwords.length === 3 && r.passwords.every((p) => p.tempPassword === p.username), checkedOnly };
   });
   await tc('TC-111', 'Upgrade', 'Classes from before they had a semester: evaluated in AY 2026-27 Term 1; never evaluated', ['2026-1', '2026-1'], () => {
     const d = buildSeed(); for (const s of d.sections) delete s.term; d.sections.push({ id: 'nx', code: 'NX', subject: 'New', facultyId: 'fac_a1', dept: 'A', studentIds: [] });
@@ -1039,6 +1039,69 @@ try {
     upgradeData(x.db); const is = [a, b, c].map((s) => L.isExemptSection(x.db.sections.find((k) => k.id === s.id)));
     const snap = JSON.stringify(x.db.sections); upgradeData(x.db);
     return { words: words.includes('Zzz tour'), choice: !!row.evaluated, replaced: JSON.parse(row.replaced).by, upgrade: is, twice: JSON.stringify(x.db.sections) !== snap };
+  });
+  /* ---------------- Part L: first password, wrong tries, emails, rules ---------------- */
+  const mail = await import('../server/mail.js');
+  const emails = (where = '1=1') => sql.prepare(`SELECT * FROM emails WHERE ${where} ORDER BY id`).all();
+  await tc('TC-137', 'First password', 'A new account, a class-list student, a staff import and a reset: the first password is the ID; nothing else works until it is changed; the ID itself is refused as the new password', { created: true, imported: true, staff: true, reset: true, blocked: 403, sameAsId: 400, changed: 200 }, async () => {
+    const signs = async (u, p = u) => (await call('/api/auth/login', { body: { username: u, password: p } })).status === 200;
+    await act(hr, 'createUser', { name: 'Pat Cruz', username: 'pcruz', email: 'pcruz@ubaguio.edu', role: 'TP', position: 'faculty', dept: 'A' });
+    await act(hr, 'importClassList', { dept: 'A', csv: 'section,subject,teacher email,student id,student name,student email\nFP-1,First Password,fac_a1@ubaguio.edu,20319901,New FP,20319901@s.ubaguio.edu' });
+    await act(hr, 'importStaff', { csv: 'name,UB email,position,department or office\nSam Uy,samuy@ubaguio.edu,Staff,SIT' });
+    const vid = sql.prepare("SELECT id FROM users WHERE username = 'fac_b2'").get().id; await act(hr, 'resetPassword', { userId: vid });
+    const out = { created: await signs('pcruz'), imported: await signs('20319901'), staff: await signs('samuy'), reset: await signs('fac_b2') };
+    const c = (await call('/api/auth/login', { body: { username: 'pcruz', password: 'pcruz' } })).setCookie.split(';')[0];
+    out.blocked = (await call('/api/data', { cookie: c })).status;
+    out.sameAsId = (await act(c, 'changePassword', { newPassword: 'pcruz12345' })).status;
+    out.changed = (await act(c, 'changePassword', { newPassword: 'NewPass2026' })).status;
+    return out;
+  });
+  await tc('TC-138', 'Wrong sign-in tries', 'Seconds to wait after 1 to 12 wrong tries; then on the server: 5 wrong tries, a try at once, a try after the wait, another account from the same computer', { waits: [0, 0, 0, 0, 1, 2, 4, 8, 16, 30, 30, 30], fifth: 1, atOnce: 429, afterWait: 401, other: 200 }, async () => {
+    const { waitAfter } = await import('../server/auth.js');
+    const tryIt = (u, p = 'wrong') => call('/api/auth/login', { body: { username: u, password: p } });
+    let r; for (let i = 0; i < 5; i++) r = await tryIt('chair_b');
+    const fifth = r.data.wait, atOnce = (await tryIt('chair_b')).status;
+    await new Promise((ok) => setTimeout(ok, 1100));
+    return { waits: Array.from({ length: 12 }, (_, i) => waitAfter(i + 1)), fifth, atOnce, afterWait: (await tryIt('chair_b')).status, other: (await tryIt('fac_be1', 'demo1234')).status };
+  });
+  await tc('TC-139', 'Emails', 'A new account and a reminder: what waits in the outbox (email not set up); what HR sees of students\' reminders; then sending switched on', { account: 'pcruz@ubaguio.edu', waitingWhenOff: true, studentsListed: 0, studentsCounted: true, sent: true, again: 0 }, async () => {
+    const account = emails("kind = 'account' AND user_id = (SELECT id FROM users WHERE username = 'pcruz')")[0];
+    const p = sql.prepare("SELECT id FROM periods WHERE status = 'open' LIMIT 1").get().id; await act(hr, 'sendReminders', { periodId: p });
+    const box = (await act(hr, 'emailOutbox')).data.result;
+    process.env.EVALU_SMTP_HOST = 'json';
+    const sent = await mail.sendWaiting(), sent2 = await mail.sendWaiting();
+    delete process.env.EVALU_SMTP_HOST;
+    return { account: account?.to_email, waitingWhenOff: !!account && account.status === 'waiting' && !box.ready, studentsListed: box.rows.filter((e) => e.to_email.includes('@s.') && ['reminder', 'overdue'].includes(e.kind)).length, studentsCounted: box.studentReminders > 0, sent: sent > 0 && sent2 > 0 && emails("status = 'sent'").length === sent + sent2, again: 0 };
+  }, (a) => a.account === 'pcruz@ubaguio.edu' && a.waitingWhenOff && a.studentsListed === 0 && a.studentsCounted && a.sent);
+  await tc('TC-140', 'Emails', 'The account email: the address, what it says; a person who already signed in is not sent it; the sample data reset clears the outbox', { says: true, skipped: true, cleared: 0 }, async () => {
+    const e = emails("kind = 'account' AND user_id = (SELECT id FROM users WHERE username = '20319901')")[0];
+    sql.prepare("UPDATE emails SET status = 'sent' WHERE status = 'waiting'").run(); sql.prepare("UPDATE emails SET status = 'waiting' WHERE id = ?").run(e.id);
+    process.env.EVALU_SMTP_HOST = 'json'; await mail.sendWaiting((id) => id !== e.user_id); delete process.env.EVALU_SMTP_HOST;
+    const after = sql.prepare('SELECT status FROM emails WHERE id = ?').get(e.id).status;
+    mail.clearOutbox();
+    return { says: /Your first password is your ID: 20319901/.test(e.body) && /create your own password/.test(e.body) && e.to_email === '20319901@s.ubaguio.edu', skipped: after === 'skipped', cleared: emails().length };
+  });
+  await tc('TC-141', 'Rules', 'No active VP: send the results to the VPs, release to faculty; add an evaluation to a closed period; save the rules with an old version; save a formula draft someone else changed', { toVps: false, toFaculty: false, closed: false, oldRules: false, oldDraft: false }, async () => {
+    const x = lab(); for (const u of x.db.users) if (u.role === 'DIR') u.active = false;
+    await x.run('closePeriod', { periodId: 'p4' });
+    const toVps = (await x.run('releaseNext', { periodId: 'p4' })).ok, toFaculty = (await x.run('releaseNext', { periodId: 'p3' })).ok;
+    const closed = (await x.run('addAssignment', { periodId: 'p4', evaluatorId: 'chair_a', targetId: 'fac_a1' })).ok;
+    const policy = { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5] };
+    await x.run('setPolicy', { policy, reason: 'First change', baseVersion: 0 });
+    const oldRules = (await x.run('setPolicy', { policy: { ...policy, lowItem: 3.5 }, reason: 'Second change', baseVersion: 0 })).ok;
+    const d = await x.run('saveFormulaDraft', { targetType: 'DEAN', config: { name: 'Dean', method: 'SIMPLE_AVERAGE', components: [{ group: 'FAC', aggregation: 'AVERAGE' }], missing: 'REWEIGHT', minGroups: 1, rounding: { decimals: 2, method: 'HALF_UP' } } });
+    const f = x.db.formulas.find((k) => k.id === d.id), seen = f.meta.log.length;
+    await x.run('saveFormulaDraft', { id: d.id, config: f.config, baseEdits: seen });
+    return { toVps, toFaculty, closed, oldRules, oldDraft: (await x.run('saveFormulaDraft', { id: d.id, config: f.config, baseEdits: seen })).ok };
+  });
+  await tc('TC-142', 'Reopened period', 'A period answered on version 1 of the students\' tool; after closing, version 2 is put in use; the period is reopened: the evaluations not answered yet', { pinned: 'version 1', newPeriods: 'version 2' }, async () => {
+    const x = lab(), t = x.db.tasks.find((k) => k.periodId === 'p4' && k.group === 'ST' && !k.response && k.targetId === 'fac_a2'), v1 = L.formForTask(x.db, t);
+    await x.run('closePeriod', { periodId: 'p4' });
+    const r = await x.run('reviseForm', { instrumentId: v1.id }); await x.run('useForm', { instrumentId: r.id });
+    const v2 = x.db.instruments.find((i) => i.id === r.id);
+    await x.run('reopenPeriod', { periodId: 'p4', deadline: '2099-01-01' });
+    const now = L.formForTask(x.db, x.db.tasks.find((k) => k.id === t.id) || t), other = L.formForTask(x.db, { ...t, periodId: 'zz' });
+    return { pinned: now?.id === v1.id ? 'version 1' : now?.id === v2.id ? 'version 2' : String(now?.id), newPeriods: other?.id === v2.id ? 'version 2' : String(other?.id) };
   });
 } finally {
   server.close();

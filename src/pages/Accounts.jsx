@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
-import { ROLES, POSITIONS, needsDept, deptName, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups } from '../lib/logic';
+import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups } from '../lib/logic';
 import { Card, Select, Badge, Avatar, Empty, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
 
 /* ---------------- change your own password ---------------- */
@@ -43,13 +43,42 @@ export function ForcedPasswordChange() {
       <main className="login-center">
         <header className="login-head"><div className="login-logo">eval<span>U</span></div></header>
         <div className="login-card">
-          <h1>Choose a new password</h1>
-          <p className="muted">Hi {user.name}. You signed in with a temporary password from HR. Choose your own password to continue.</p>
+          <h1>Create your new password</h1>
+          <p className="muted">Hi {user.name}. You signed in with your first password (your ID). Before you continue, create your own password. Only you will know it.</p>
+          <p className="muted small">At least 8 characters, with a letter and a number, and not your ID.</p>
           <PasswordForm submitLabel="Save and continue" askCurrent={false} />
           <p className="lc-foot"><button type="button" className="ghost" onClick={logout}>Log out</button></p>
         </div>
       </main>
     </div>
+  );
+}
+
+/* ---------------- emails (HR) ---------------- */
+const STATUS = { waiting: ['pending', 'waiting'], sent: ['completed', 'sent'], failed: ['overdue', 'failed'], skipped: ['muted', 'not sent'] };
+function Outbox() {
+  const { act } = useApp();
+  const [box, setBox] = useState(null);
+  const load = async () => { const r = await act('emailOutbox'); if (r) setBox(r); };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
+  const { rows, bar } = usePages(box?.rows || [], String(box?.rows?.length || 0), 10);
+  if (!box) return <Card><p className="muted">Loading…</p></Card>;
+  const c = box.counts;
+  return (
+    <Card title="Emails" actions={<span className="row" style={{ margin: 0 }}>{c.failed > 0 && <button className="ghost" onClick={async () => { if (await act('retryEmails')) load(); }}>Send the failed ones again</button>}<button className="ghost" onClick={load}>Refresh</button></span>}>
+      {box.ready
+        ? <div className="note ok"><b>Sending is on</b>, from {box.from}.{box.url ? <> Emails link to {box.url}.</> : <> Set EVALU_APP_URL so emails include evalU's address.</>}</div>
+        : <div className="note warn"><b>Email is not set up yet</b>, so nothing is sent: the emails wait here. To send them, the server needs a sending account (EVALU_SMTP_HOST, EVALU_SMTP_USER, EVALU_SMTP_PASS; see README). Until then, use <b>Show first password</b> or <b>Download for mail merge</b> under Accounts.</div>}
+      <p>Every notification is also emailed to the person's UB email, with the account email (username and first password) when an account is made or a password is reset. <b>{c.waiting}</b> waiting · <b>{c.sent}</b> sent · <b>{c.failed}</b> failed · <b>{c.skipped}</b> not sent (too old, or the person already signed in).</p>
+      {box.studentReminders > 0 && <p className="muted small">{plural(box.studentReminders, 'reminder')} to students are counted but not listed: who has not answered stays private.</p>}
+      {rows.length === 0 ? <Empty icon="bell" title="No emails yet" /> : <>
+        <table>
+          <thead><tr><th>When</th><th>To</th><th>Subject</th><th>Status</th></tr></thead>
+          <tbody>{rows.map((e) => <tr key={e.id}><td>{new Date(e.at).toLocaleString()}</td><td>{e.to_email}</td><td>{e.subject}</td><td><Badge kind={STATUS[e.status]?.[0]}>{STATUS[e.status]?.[1] || e.status}</Badge>{e.error && <div className="muted small">{e.error}</div>}</td></tr>)}</tbody>
+        </table>
+        {bar}
+      </>}
+    </Card>
   );
 }
 
@@ -171,8 +200,8 @@ function TempPasswordNote({ info, onClose }) {
   return (
     <div ref={box} className="note ok row" style={{ justifyContent: 'space-between' }}>
       <span>
-        Temporary password for <b>{info.username}</b>: <code className="temp-pw">{info.tempPassword}</code><br />
-        <span className="muted">Give it to them privately. They must choose their own password when they first sign in. Until then you can see it again with <b>Show temporary password</b> in the list of accounts.</span>
+        First password for <b>{info.username}</b>: <code className="temp-pw">{info.tempPassword}</code> (their ID)<br />
+        <span className="muted">An email with it goes to their UB email. They must create their own password when they first sign in. Until then you can see it again with <b>Show first password</b> in the list of accounts.</span>
       </span>
       <span className="row" style={{ margin: 0 }}>
         <button className="ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
@@ -223,6 +252,7 @@ export function Accounts() {
   const [role, setRole] = useState('');
   const [dept, setDept] = useState(args.dept || '');
   const [showInactive, setShowInactive] = useState(true);
+  const [notYet, setNotYet] = useState(false); // only the people who have not signed in yet
 
   const person = editing && db.users.find((u) => u.id === editing);
   const fromDept = !!args.deptId && editing === args.userId; // Back leads to the department it was opened from
@@ -251,10 +281,21 @@ export function Accounts() {
   };
 
   const s = q.trim().toLowerCase();
-  const list = newestFirst(db.users).filter((u) => (!role || u.role === role) && (!dept || u.dept === dept) && (showInactive || u.active)
+  const list = newestFirst(db.users).filter((u) => (!role || u.role === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
     && (!s || u.name.toLowerCase().includes(s) || u.username.toLowerCase().includes(s) || (u.email || '').toLowerCase().includes(s)));
-  const { rows, bar } = usePages(list, `${role}|${dept}|${showInactive}|${s}`, 10);
-  const tabs = [['list', 'Accounts'], ['import', 'Import staff']];
+  const { rows, bar } = usePages(list, `${role}|${dept}|${showInactive}|${notYet}|${s}`, 10);
+  const tabs = [['list', 'Accounts'], ['import', 'Import staff'], ['emails', 'Emails']];
+  const resend = async (u) => { setMsg(''); const r = await act('resendAccountEmail', { userId: u.id }); if (r) setMsg(`The account email for ${r.name} (${r.email}) is in the outbox.`); };
+  /** Everyone not signed in yet, with their first password: for a mail merge or printed slips. */
+  const download = async () => {
+    if (!(await ask('Download the first passwords?', 'The file has the name, UB email, username and first password of everyone who has not signed in yet. Keep it private and delete it after use. The download is recorded in Change history.', { ok: 'Download' }))) return;
+    const r = await act('firstPasswordList');
+    if (!r) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [['Name', 'UB email', 'Username', 'First password', 'Role', 'Department'], ...r.rows.map((x) => [x.name, x.email, x.username, x.password, x.role, x.department])].map((l) => l.map(esc).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `evalU-first-passwords-${localDay()}.csv`; a.click();
+  };
   const [tab, setTab] = useTab(tabs, 'list');
   if (adding) return <Screen title="New account" backTo="All accounts" onBack={() => setAdding(false)}><AccountForm initial={EMPTY} onSave={create} onCancel={() => setAdding(false)} saveLabel="Create account" /></Screen>;
   if (person) {
@@ -270,13 +311,14 @@ export function Accounts() {
     <>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <div className="note">
-        <b>Most student and teacher accounts are created when you import a class list.</b> Use this page for one person at a time, or to update a name, or reset a password. New accounts get a temporary password that must be changed at first sign-in.
+        <b>Most student and teacher accounts are created when you import a class list.</b> Use this page for one person at a time, or to update a name, or reset a password. A new account's first password is the person's ID (student number or username); an email tells them, and they must create their own password at the first sign-in.
       </div>
 
       {temp && <TempPasswordNote info={temp} onClose={() => setTemp(null)} />}
       {msg && <div className="note">{msg}</div>}
 
       {tab === 'import' && <StaffImport />}
+      {tab === 'emails' && <Outbox />}
 
       {tab === 'list' && <Card title={`Accounts (${list.length})`} actions={<button onClick={() => { setAdding(true); setTemp(null); setMsg(''); }}>+ New account</button>}>
         <div className="row">
@@ -284,7 +326,9 @@ export function Accounts() {
           <Select value={role} onChange={setRole}><option value="">All roles</option>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
           <Select value={dept} onChange={setDept}><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
           <label className="inline muted"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show deactivated</label>
+          <label className="inline muted"><input type="checkbox" checked={notYet} onChange={(e) => setNotYet(e.target.checked)} /> Only not signed in yet ({db.users.filter((u) => u.active && u.mustChangePassword).length})</label>
         </div>
+        {notYet && <div className="row"><span className="muted">They still have their first password (their ID). Each gets an email when the account is made; you can send it again, or download the list for a mail merge or printed slips.</span><button className="ghost" onClick={download}>Download for mail merge</button></div>}
         <table>
           <thead><tr><th>Name</th><th>Username / email</th><th>Role</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
@@ -296,12 +340,13 @@ export function Accounts() {
                 <td>{u.dept ? deptName(db, u.dept) : '—'}</td>
                 <td>
                   {!u.active ? <Badge kind="overdue">deactivated</Badge>
-                    : u.mustChangePassword ? <Badge kind="pending">temporary password</Badge>
+                    : u.mustChangePassword ? <Badge kind="pending">not signed in yet</Badge>
                       : <Badge kind="completed">active</Badge>}
                 </td>
                 <td className="row" style={{ margin: 0 }}>
                   <button className="ghost" onClick={() => { setEditing(u.id); setTemp(null); setMsg(''); }}>Edit</button>
-                  {u.hasTempPassword && <button className="ghost" onClick={async () => { setMsg(''); const r = await act('showTempPassword', { userId: u.id }); if (r) setTemp(r); }}>Show temporary password</button>}
+                  {u.hasTempPassword && <button className="ghost" onClick={async () => { setMsg(''); const r = await act('showTempPassword', { userId: u.id }); if (r) setTemp(r); }}>Show first password</button>}
+                  {u.active && u.mustChangePassword && u.email && <button className="ghost" onClick={() => resend(u)}>Send account email</button>}
                   {u.id !== user.id && u.active && <button className="ghost" onClick={() => reset(u)}>Reset password</button>}
                   {u.id !== user.id && (u.active
                     ? <button className="ghost" onClick={() => setActive(u, false)}>Deactivate</button>

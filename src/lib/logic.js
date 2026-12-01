@@ -408,7 +408,10 @@ export function formForTask(db, task) {
   const tg = userById(db, task.targetId);
   if (!tg) return null;
   const who = personIn(db, task.periodId, tg);
-  return instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
+  const ins = instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
+  // a reopened period keeps the version it was answered on, even if a newer one is in use now
+  const pin = ins && periodById(db, task.periodId)?.auto?.toolPins?.[toolKey(ins)];
+  return (pin && db.instruments.find((i) => i.id === pin)) || ins;
 }
 /** The form a task was (or will be) answered on: the version stored with a submitted response. */
 export const formOfTask = (db, task) =>
@@ -438,6 +441,8 @@ export function effectiveWeights(ins) {
 // A draft or scheduled version has active = false, so it is never the form somebody answers (see instrumentFor).
 export const toolStatus = (i) => i.status || (i.active === false ? 'old' : 'in-use');
 /** Versions of the same tool: same evaluated category, evaluator group, department and type of class. */
+/** Which tool a version belongs to (the same for all its versions). */
+export const toolKey = (i) => [i.targetType, i.group, i.dept || '', i.variant || ''].join('|');
 export const sameTool = (a, b) => a.targetType === b.targetType && a.group === b.group && (a.dept || null) === (b.dept || null) && (a.variant || null) === (b.variant || null);
 /** The parts of a tool in order, with their weight (null = not set) and indicators. Empty parts are included. */
 export function toolParts(ins) {

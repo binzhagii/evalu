@@ -70,7 +70,21 @@ npm run build
 npm start
 ```
 
-Then open **http://localhost:3000**. To use a different port, set `PORT`, for example `PORT=8080 npm start` (in PowerShell: `$env:PORT=8080; npm start`).
+Then open **http://localhost:3000**. To use a different port, set `PORT`, for example `PORT=8080 npm start` (in PowerShell: `$env:PORT=8080; npm start`). Phones on the same Wi-Fi open it at this computer's address, for example http://192.168.1.15:3000 (`npm run dev` works only on this computer).
+
+### Sending emails
+
+Every notification is also emailed to the person's UB email, and every new account gets an email with its username and first password. Without these settings nothing is sent: the emails wait under **People & sign-in → Emails**.
+
+| Setting | Example |
+| --- | --- |
+| `EVALU_SMTP_HOST` | `smtp.gmail.com` (or the UB mail server) |
+| `EVALU_SMTP_PORT` | `465` (default) or `587` |
+| `EVALU_SMTP_USER` / `EVALU_SMTP_PASS` | the sending account and its password (for Google: an *app password*) |
+| `EVALU_SMTP_FROM` | `evalU UB HRMC <hrmc@ubaguio.edu>` (default: the user) |
+| `EVALU_APP_URL` | the address people open evalU at, put in every email |
+
+In PowerShell: `$env:EVALU_SMTP_HOST="smtp.gmail.com"; $env:EVALU_SMTP_USER="..."; $env:EVALU_SMTP_PASS="..."; npm start`. Emails go out within a minute, at most 40 a minute. A notification older than 3 days is not sent any more, and an account email is not sent once the person has signed in.
 
 ## Signing in
 
@@ -92,7 +106,9 @@ Sign in with your **official UB email** (`…@ubaguio.edu`; students `…@s.ubag
 
 There is **no sign-up page**. What you can see depends on your role, so only HR can create accounts (see [Accounts](#accounts-1)).
 
-If you type the wrong password 5 times, that username is blocked for 15 minutes.
+**First password.** A new account's first password is the person's **ID**: the student number for students, the username for staff (for example `jdelacruz`). At the first sign-in evalU asks them to **create their own password** before anything else; it can't be their ID.
+
+**Wrong passwords.** The first 5 wrong tries don't wait. Then each try waits a little longer: 1, 2, 4, 8, 16 and at most 30 seconds. The sign-in button counts down. A correct sign-in, or 15 quiet minutes, starts over.
 
 ---
 
@@ -177,11 +193,13 @@ This is the single HR page for both evaluator percentages and the final-score me
 
 #### Accounts
 - **Import staff from a file**: deans, chairs, principals, office heads and staff (name, UB email, position, department or office).
-- **Add account**: enter a username, full name, role, position and department (students also choose their classes). The app shows a **temporary password once**, so write it down and give it to the person privately.
+- **Add account**: enter a username, full name, role, position and department (students also choose their classes). The first password is the username (their ID); an email with it goes to their UB email.
+- **Only not signed in yet**: who still has their first password. **Send account email** sends it again; **Download for mail merge** gives a file with everyone's first password, for a mail merge or printed slips (recorded in Change history). **Show first password** shows one.
+- **Emails**: whether sending is set up, and the emails waiting, sent or failed. Reminders to students are only counted, so who has not answered stays private.
 - **Evaluator groups** are under **Scoring & calculation**: add, rename, change the members, and delete (a group used before is archived, so old results stay). The percentages must total 100%. System access roles such as HR and VP remain fixed.
 - **Departments & offices** (its own page): open one to see its people, its classes and its settings (rename, type, deactivate, move everyone to another one, delete). Changing the type first shows what it does: who would be rated differently, the formula now and then, and the raters that would be missing. A department where a group of the formula has nobody (for example no Program Chair) gets a warning. An **Office** (for example the Registrar) has a head and staff who evaluate each other. A closed period remembers the department and category each person had, so moving somebody later never changes a released rating; its results stay with the dean of that department.
 - **Edit**: change someone's name, role, department or classes.
-- **Reset password**: gives the person a new temporary password and signs them out everywhere.
+- **Reset password**: the password becomes their ID again (they must create a new one at the next sign-in), an email tells them, and they are signed out everywhere.
 - **Deactivate**: the person can't sign in any more and gets no new tasks. Their past evaluations stay in the reports. **Reactivate** undoes this.
 - Use the search box, the role filter and *Show deactivated* to find people.
 
@@ -311,7 +329,7 @@ If it doesn't load, Windows Firewall may be blocking it: allow Node.js on privat
 | `npm` or `node` is not recognized | Install Node.js 24+ and open a new terminal. |
 | Error about `node:sqlite` | Your Node is too old. Install Node 24 or newer. |
 | "Port 5173 is in use" | The app is already running in another terminal. Close it, or use the address Vite prints. |
-| "Too many failed attempts" when signing in | Wait 15 minutes, or restart the app (the lockout is kept in memory). |
+| "Too many wrong tries" when signing in | Wait the seconds shown (at most 30). |
 | Forgot a password | Ask HR to use **Reset password**. With sample data you can also delete `server/data/` to start fresh. |
 | Want brand-new sample data | Stop the app, delete the `server/data/` folder, and start it again. |
 | Changes to `server/` files don't apply | Stop the app (`Ctrl + C`) and run `npm run dev` again. |
@@ -415,7 +433,9 @@ Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_student
 ### Security
 
 - Passwords are stored only as salted scrypt hashes. Sessions use an `HttpOnly`, `SameSite=Strict` cookie (8 hours; `Secure` when `NODE_ENV=production`), and only a hash of the session token is stored.
-- After 5 failed sign-ins for the same username from the same address, sign-in is blocked for 15 minutes.
+- After 5 wrong passwords for a username (from one computer, or from any), each try waits longer: 1, 2, 4, 8, 16, then 30 seconds. A correct sign-in or 15 quiet minutes clear it.
+- New accounts start with their ID as the password and must replace it before doing anything else.
+- Results are never released past the VPs when no VP account is active. A rule, formula draft or list of excluded words that someone else saved after you opened the page is not overwritten: you are asked to reload.
 - Every action checks the user's role on the server. Students and staff can only answer their own tasks; only HR can manage periods, assignments, forms, weights and accounts.
 - Each role receives only what it may see. Students see only their own tasks; faculty see their own results only after release, without evaluator names or comments; VPs see released periods only, without evaluator names.
 - Dean/Chair comments are encrypted in the database with a key kept on the server (`server/data/secret.key`, or the `EVALU_SECRET` environment variable).

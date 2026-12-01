@@ -15,6 +15,7 @@ import { handleAuthRoute, currentUser, sessionHash } from './auth.js';
 import { actions, describeAction } from './actions.js';
 import { runDailyAutomation, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
 import { viewFor } from './view.js';
+import { queueNotifications, queueAccounts, clearOutbox, startMailer } from './mail.js';
 import { send, readJson, HttpError } from './http.js';
 
 // Run changes one at a time, so two requests never edit the data at the same moment.
@@ -30,9 +31,11 @@ async function runAction(name, args, user, req) {
   if (action.roles && !action.roles.includes(user.role)) throw new HttpError(403, 'You are not allowed to do this.');
   return oneAtATime(async () => {
     if (action.readOnly) return (await action.run(getDb(), args, user)) ?? {};
-    if (action.replacesDb) { const r = (await action.run(args, user)) ?? {}; addAudit(user, name, 'All data reset to the sample dataset'); return r; }
+    if (action.replacesDb) { const r = (await action.run(args, user)) ?? {}; clearOutbox(); addAudit(user, name, 'All data reset to the sample dataset'); return r; }
     // ctx.afterSave: things to do only once the change is saved (e.g. sign a user out)
-    const ctx = { sessionHash: sessionHash(req), afterSave: [] };
+    // ctx.emails: account emails to send once saved ({ userId, kind: 'account' | 'reset' })
+    const ctx = { sessionHash: sessionHash(req), afterSave: [], emails: [] };
+    const before = new Set(getDb().notifications.map((n) => n.id));
     const draft = structuredClone(getDb());          // change a copy...
     const result = await action.run(draft, args, user, ctx);
     if (FOLLOWED.has(name) && !args?.preview) {
@@ -41,18 +44,31 @@ async function runAction(name, args, user, req) {
     }
     save(draft);                                      // ...and save it only if nothing failed
     for (const f of ctx.afterSave) f();
+    emailNew(before, draft, ctx.emails);
     if (action.audit !== false) addAudit(user, name, describeAction(name, args, draft, result)); // FR20
     return result ?? {};
   });
 }
 
+/** Every new notification is also emailed to the person's UB email, with the account emails of this change. */
+function emailNew(before, db, accounts = []) {
+  try {
+    queueNotifications(db.notifications.filter((n) => !before.has(n.id)), db.users);
+    if (accounts.length) queueAccounts(accounts, db.users);
+  } catch (e) { console.error('[evalU] could not queue emails:', e); }
+}
+/** An account email is still worth sending while the person has not chosen their own password. */
+const stillFirstPassword = (id) => !!getDb().users.find((u) => u.id === id)?.mustChangePassword;
+
 /** FR10 and what evalU does by itself (see runDailyAutomation): checked when somebody opens evalU and by the timer below. */
 function dailyAutomation() {
   return oneAtATime(() => {
+    const before = new Set(getDb().notifications.map((n) => n.id));
     const draft = structuredClone(getDb());
     const open = new Set(draft.periods.filter((p) => p.status === 'open').map((p) => p.id));
     if (!runDailyAutomation(draft)) return;
     save(draft);
+    emailNew(before, draft);
     for (const p of draft.periods) if (open.has(p.id) && p.status === 'closed') addAudit(null, 'automaticClose', `${p.name} closed by itself after its deadline (${p.deadline})`);
     addAudit(null, 'automaticReminders', 'Evaluations, reminders, participation alerts and early warnings checked');
   });
@@ -60,6 +76,7 @@ function dailyAutomation() {
 /** The timer: the daily work is done even when nobody opens evalU. Called once by the server. */
 export function startAutomation(minutes = 5) {
   setInterval(() => ensureSeeded().then(dailyAutomation).catch((e) => console.error('[evalU] automatic work failed:', e)), minutes * 60000).unref();
+  startMailer(stillFirstPassword);
 }
 
 /** FR20: log when someone receives results they may see (at most once per person and period every 30 minutes). */

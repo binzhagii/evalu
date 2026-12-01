@@ -1,4 +1,4 @@
-// Sign-in: password check, session cookie, failed-attempt limit.
+// Sign-in: password check, session cookie, a growing wait after wrong tries.
 // Users and sessions are stored in the database (server/db.js).
 import { randomBytes } from 'node:crypto';
 import { isInstitutionalEmail, INSTITUTION_DOMAIN } from '../src/lib/logic.js';
@@ -8,8 +8,9 @@ import { send, readJson, parseCookies } from './http.js';
 
 const COOKIE = 'evalu_sid';
 const SESSION_MS = 8 * 60 * 60 * 1000; // 8 hours
-const MAX_FAILS = 5;                    // failed attempts allowed...
-const FAIL_WINDOW_MS = 15 * 60 * 1000;  // ...per 15 minutes, per username + IP
+const FREE_TRIES = 5;                 // wrong tries without waiting; then 1 s, 2 s, 4 s ... up to 30 s
+const MAX_WAIT_S = 30;
+const FORGET_MS = 15 * 60 * 1000;     // a quiet quarter of an hour starts over
 
 // The browser only ever holds the random token; the database stores its SHA-256 hash.
 function sessionCookie(value, maxAgeSec) {
@@ -34,19 +35,21 @@ export function currentUser(req) {
   return user?.active ? user : null;
 }
 
-// failed attempts (memory is fine: it only needs to last 15 minutes)
-const fails = new Map(); // "ip|username" -> { count, first }
-function lockedFor(key) {
+// Wrong tries, per computer + username and per username (from any computer). Memory is enough: it lasts 15 minutes.
+const fails = new Map(); // key -> { count, last }
+/** Seconds to wait after this many wrong tries: none for the first 5, then 1, 2, 4, 8, 16, 30, 30... */
+export const waitAfter = (count) => (count < FREE_TRIES ? 0 : Math.min(MAX_WAIT_S, 2 ** (count - FREE_TRIES)));
+function waitFor(key, now = Date.now()) {
   const f = fails.get(key);
   if (!f) return 0;
-  const left = f.first + FAIL_WINDOW_MS - Date.now();
-  if (left <= 0) { fails.delete(key); return 0; }
-  return f.count >= MAX_FAILS ? left : 0;
+  if (now - f.last > FORGET_MS) { fails.delete(key); return 0; }
+  return Math.max(0, f.last + waitAfter(f.count) * 1000 - now);
 }
-function recordFail(key) {
+function recordFail(key, now = Date.now()) {
   const f = fails.get(key);
-  if (!f || f.first + FAIL_WINDOW_MS < Date.now()) fails.set(key, { count: 1, first: Date.now() });
-  else f.count++;
+  if (!f || now - f.last > FORGET_MS) fails.set(key, { count: 1, last: now });
+  else { f.count++; f.last = now; }
+  if (fails.size > 20000) for (const [k, x] of fails) if (now - x.last > FORGET_MS) fails.delete(k);
 }
 
 const DUMMY_HASH = await hashPassword(randomBytes(16).toString('hex'));
@@ -65,21 +68,26 @@ export async function handleAuthRoute(req, res, route) {
       return true;
     }
 
-    const key = `${req.socket.remoteAddress}|${username}`;
-    const wait = lockedFor(key);
+    const keys = [`${req.socket.remoteAddress}|${username}`, `*|${username}`];
+    const wait = Math.max(...keys.map((k) => waitFor(k)));
     if (wait) {
-      const mins = Math.ceil(wait / 60000);
-      send(res, 429, { error: `Too many failed attempts. Try again in ${mins} minute${mins > 1 ? 's' : ''}.` }, { 'Retry-After': String(Math.ceil(wait / 1000)) });
+      const s = Math.ceil(wait / 1000);
+      send(res, 429, { error: `Too many wrong tries. Wait ${s} second${s > 1 ? 's' : ''}, then try again.`, wait: s }, { 'Retry-After': String(s) });
       return true;
     }
 
     const user = username.includes('@') ? findUserByEmail(username) : findUserByUsername(username);
     // Check a dummy hash when the user doesn't exist, so response time doesn't reveal valid usernames.
     const ok = await verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
-    if (!user || !ok) { recordFail(key); send(res, 401, { error: 'Incorrect email/username or password.' }); return true; }
+    if (!user || !ok) {
+      for (const k of keys) recordFail(k);
+      const next = waitAfter(fails.get(keys[0]).count);
+      send(res, 401, { error: `Incorrect email/username or password.${next ? ` Wait ${next} second${next > 1 ? 's' : ''} before the next try.` : ''}`, wait: next });
+      return true;
+    }
     if (!user.active) { send(res, 403, { error: 'This account is deactivated. Please contact the HRMC office.' }); return true; }
 
-    fails.delete(key);
+    for (const k of keys) fails.delete(k);
     deleteExpiredSessions();
     const token = randomBytes(32).toString('base64url');
     createSession(sha256(token), user.id, Date.now() + SESSION_MS);

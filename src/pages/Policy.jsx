@@ -31,6 +31,7 @@ export default function Policy() {
   const changed = diff(f, cur);
   const history = [...(db.policies || [])].reverse();
   const version = db.policies?.at(-1)?.version || 0;
+  const [base] = useState(version); // the version this page was opened on: saving checks nobody saved in between
   const examples = [10, 25, 40, 41];
   const tabs = [['part', 'Participation'], ['mean', 'Rating meanings'], ['release', 'Comments and release'], ['versions', 'Version history']];
   const [tab, setTab] = useTab(tabs, 'part');
@@ -43,7 +44,7 @@ export default function Policy() {
 
   const save = async () => {
     if (!(await ask('Save a new policy version?', `${changed.map((k) => `${FIELD[k]}: ${show(k, cur[k])} → ${show(k, f[k])}`).join('\n')}\n\n${when.join('\n')}\nClosed periods (${closedKeeping}) keep the rules they were evaluated under.`, { ok: 'Save new version' }))) return;
-    const r = await act('setPolicy', { policy: f, reason });
+    const r = await act('setPolicy', { policy: f, reason, baseVersion: base });
     if (r) { setMsg(`Policy version ${r.version} saved. ${r.changed.length} rule(s) changed.${r.kept ? ' People already answered in the open period, so it keeps its rules; the change starts with the next period.' : ''}`); setReason(''); }
   };
 
