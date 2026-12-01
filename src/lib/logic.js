@@ -11,10 +11,10 @@
 // Anything the manuscript does not give (e.g. weights for evaluating Deans) stays blank (null)
 // until HR enters it; no score is invented.
 
-export const LOW_ITEM = 3.0;            // FR19: items averaging below "Satisfactory" (UB's 4-point scale) are flagged
+export const LOW_ITEM = 3.0;            // FR19: items averaging below "Satisfactory" (on UB's 1-4 final scale) are flagged
 export { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
 export { cronbachAlpha, alphaLabel, confidenceLabel } from './stats.js';
-import { MAX_RATING, SCALES } from './ubForms.js';
+import { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
 import { defaultFormula, computeFinal, methodOf } from './formula.js';
 import { sampleStats, averageOfAverages, combinedMargin, confidenceLabel } from './stats.js';
 export { METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, roundBy, parseExpression, validateFormula, computeFinal, defaultFormula, asPercentages, formulaText, formulaWords, howInWords, methodOf, methodList } from './formula.js';
@@ -29,22 +29,31 @@ export const DEFAULT_POLICY = Object.freeze({
   participationRule: 'more', // FR11: a class counts when 'more' than / 'atleast' this % of the class answered, or 'none' (no rule)
   participationPercent: 50,  // "more than 50%" is UB's "half of the class plus one" (the same number for every class size)
   participationMin: 1,       // with no rule: the answers a class needs at least
+  scaleMax: 4,                // final ratings go from 1 to this (the bands and the low question line are on this scale)
   bands: [3.51, 3.0, 2.5],    // lowest score for Outstanding / Satisfactory / Fair; below = Poor
   lowItem: 3.0,               // FR19: items averaging below this are flagged
   decimals: 2,                // FR13: final ratings are rounded to this many decimals
   missingGroup: 'reweight',   // FR13: a group with no valid result: 'reweight' (remove it from the denominator) or 'incomplete' (no final rating)
-  minAnonymity: 2,            // students' comments are shown only when at least this many students of that teacher answered
   approvalMode: 'all',        // FR17: 'all' VPs must approve, 'any' one VP is enough, or 'count' = at least approvalCount
   approvalCount: 1,
   autoRelease: false,         // release to faculty by itself once enough VPs approved (off: HR releases)
 });
-/** A saved policy with every field; the "plus one" of earlier versions is read as "more than". */
+/**
+ * A saved policy with every field; the "plus one" of earlier versions is read as "more than".
+ * The minimum of students before comments are shown was removed (comments are shown word for word): see commentMinimum.
+ */
 export function fullPolicy(saved) {
   const p = { ...DEFAULT_POLICY, ...(saved || {}) };
   if (saved && !saved.participationRule && 'participationPlusOne' in saved) p.participationRule = saved.participationPlusOne === false ? 'atleast' : 'more';
   delete p.participationPlusOne;
+  delete p.minAnonymity;
   return p;
 }
+/**
+ * Students' comments are shown word for word, however few answered. A period evaluated under the earlier rule
+ * ("show students' comments only when at least N answered") keeps it: N is in the policy the period kept.
+ */
+export const commentMinimum = (period) => Number(period?.policy?.minAnonymity) || 0;
 /** The policy in force now (the newest version HR saved). */
 export const currentPolicy = (db) => ({ ...fullPolicy(db?.policies?.at(-1)?.policy), version: db?.policies?.at(-1)?.version || 0 });
 /** The policy of a period: the version it was created/closed with (NFR8), else the current one. */
@@ -68,12 +77,42 @@ export function bandTable(policy = DEFAULT_POLICY) {
   const [o, s, f] = policy.bands || DEFAULT_POLICY.bands;
   const d = policy.decimals ?? 2;
   const below = (x) => (x - 1 / 10 ** d).toFixed(d);
-  return [[`${o.toFixed(d)} - 4.00`, 0], [`${s.toFixed(d)} - ${below(o)}`, 1], [`${f.toFixed(d)} - ${below(s)}`, 2], [`${below(f)} and below`, 3]];
+  return [[`${o.toFixed(d)} - ${finalMax(policy).toFixed(d)}`, 0], [`${s.toFixed(d)} - ${below(o)}`, 1], [`${f.toFixed(d)} - ${below(s)}`, 2], [`${below(f)} and below`, 3]];
 }
 export const INTERPRETATION_TABLE = bandTable(DEFAULT_POLICY);
-/** The words for each rating (1..4) on a form: the item's own levels if it has them, else the form's scale. */
-export const scaleOf = (ins) => SCALES[ins && String(ins.targetType).startsWith('NTP') ? 'perf' : 'demo'];
-export const ratingWords = (ins, criterion) => (criterion?.levels?.length === MAX_RATING ? criterion.levels : scaleOf(ins));
+/* ---------- rating scales: each tool has its own (1 to its highest rating); final ratings use the policy's ---------- */
+export const SCALE_LOWEST = 2, SCALE_HIGHEST = 10; // the highest rating HR can give a scale
+/** The highest rating of a tool version (1-4 when HR set none). A version that was answered never changes. */
+export const toolMax = (ins) => ins?.scale?.max || MAX_RATING;
+/** The highest final rating in a policy (1-4 to start). A function, so the bands table can use it while the module loads. */
+export function finalMax(policy) { return policy?.scaleMax || MAX_RATING; }
+/** The final rating scale of a period (the policy it uses). */
+export const periodMax = (db, periodId) => finalMax(policyFor(db, periodId));
+/**
+ * A score on one scale put on another: the lowest rating stays the lowest and the highest stays the highest
+ * (8 of 1-10 on a 1-4 scale = 3.33). The same scale is not changed, so 1-4 tools give exactly the same ratings.
+ */
+export const convertScore = (v, from = MAX_RATING, to = MAX_RATING) => (v == null ? null : from === to ? v : 1 + ((v - 1) * (to - 1)) / (from - 1));
+export const CONVERSION_WORDS = 'the lowest rating stays the lowest and the highest stays the highest';
+/** The words of a tool's ratings 1..highest (an empty word: only the number is shown). */
+const DEFAULT_WORDS = (ins) => SCALES[ins && String(ins.targetType).startsWith('NTP') ? 'perf' : 'demo'];
+export function scaleOf(ins) {
+  const max = toolMax(ins), w = ins?.scale?.words;
+  if (w?.length === max) return w;
+  return max === MAX_RATING ? DEFAULT_WORDS(ins) : Array(max).fill('');
+}
+/** The starting words for a scale: UB's words for 1-4; otherwise only the lowest and highest. */
+export function startingWords(ins, max) {
+  if (max === MAX_RATING) return [...DEFAULT_WORDS(ins)];
+  const now = scaleOf(ins), out = Array(max).fill('');
+  out[0] = now[0] || ''; out[max - 1] = now.at(-1) || '';
+  return out;
+}
+/** An indicator with its own words (e.g. "One program outreach" ... "More than three") keeps them only when they fit the tool's scale. */
+export const hasOwnWords = (ins, criterion) => criterion?.levels?.length === toolMax(ins);
+export const ratingWords = (ins, criterion) => (hasOwnWords(ins, criterion) ? criterion.levels : scaleOf(ins));
+/** "1 to 4" */
+export const scaleText = (max) => `1 to ${max}`;
 export const REMIND_DAYS = 7;           // FR10: automatic reminders start this many days before the deadline
 export const INSTITUTION_DOMAIN = 'ubaguio.edu';
 
@@ -408,7 +447,10 @@ export function formForTask(db, task) {
   const tg = userById(db, task.targetId);
   if (!tg) return null;
   const who = personIn(db, task.periodId, tg);
-  return instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
+  const ins = instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
+  // a reopened period keeps the version it was answered on, even if a newer one is in use now
+  const pin = ins && periodById(db, task.periodId)?.auto?.toolPins?.[toolKey(ins)];
+  return (pin && db.instruments.find((i) => i.id === pin)) || ins;
 }
 /** The form a task was (or will be) answered on: the version stored with a submitted response. */
 export const formOfTask = (db, task) =>
@@ -438,6 +480,8 @@ export function effectiveWeights(ins) {
 // A draft or scheduled version has active = false, so it is never the form somebody answers (see instrumentFor).
 export const toolStatus = (i) => i.status || (i.active === false ? 'old' : 'in-use');
 /** Versions of the same tool: same evaluated category, evaluator group, department and type of class. */
+/** Which tool a version belongs to (the same for all its versions). */
+export const toolKey = (i) => [i.targetType, i.group, i.dept || '', i.variant || ''].join('|');
 export const sameTool = (a, b) => a.targetType === b.targetType && a.group === b.group && (a.dept || null) === (b.dept || null) && (a.variant || null) === (b.variant || null);
 /** The parts of a tool in order, with their weight (null = not set) and indicators. Empty parts are included. */
 export function toolParts(ins) {
@@ -457,6 +501,7 @@ export function toolParts(ins) {
 export function toolProblems(ins) {
   const out = [];
   if (!ins.items?.length) out.push('Add at least one indicator.');
+  if (ins.scale) { const w = scaleOf(ins); if (!w[0]?.trim() || !w.at(-1)?.trim()) out.push(`Give words to the lowest (1) and the highest (${toolMax(ins)}) rating, so people know which end is best.`); }
   const parts = toolParts(ins);
   const weighted = parts.some((p) => Number(p.weight) > 0);
   for (const p of parts) {
@@ -500,7 +545,8 @@ export function taskStatus(db, task) {
 }
 
 // ---------- scoring ----------
-export function responseScore(resp) {
+/** The score of one submitted evaluation, put on the final scale `to` (an answer remembers the scale of its tool: max, 4 if none). */
+export function responseScore(resp, to = MAX_RATING) {
   let sw = 0, s = 0;
   for (const [cid, w] of Object.entries(resp.weights)) {
     const v = resp.answers[cid];
@@ -508,7 +554,7 @@ export function responseScore(resp) {
     sw += w;
     s += w * v;
   }
-  return sw ? s / sw : null;
+  return sw ? convertScore(s / sw, resp.max || MAX_RATING, to) : null;
 }
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 /** FR13: final ratings are rounded to two decimal places. */
@@ -520,10 +566,11 @@ export function sectionStats(db, periodId, sectionId, participation = null) {
   // a teacher who was replaced: the class is as big as it was, so a few early answers don't become the whole class
   const required = Math.max(tasks.length, sec?.replaced?.sizes?.[periodId] || 0);
   const done = tasks.filter((t) => t.response);
-  const needed = neededResponses(required, { ...policyFor(db, periodId), ...(participation || (sec && participationFor(db, periodId, sec)) || {}) });
+  const pol = policyFor(db, periodId);
+  const needed = neededResponses(required, { ...pol, ...(participation || (sec && participationFor(db, periodId, sec)) || {}) });
   const rate = required ? done.length / required : 0;
   const valid = required > 0 && done.length >= needed;
-  const score = valid ? mean(done.map((t) => responseScore(t.response))) : null;
+  const score = valid ? mean(done.map((t) => responseScore(t.response, finalMax(pol))).filter((v) => v != null)) : null;
   return { section: sec, required, responded: done.length, needed, rate, valid, score, belowHalf: required > 0 && !valid };
 }
 
@@ -577,7 +624,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
   const groups = {};
   const sections = [];
   const m = methodOf(f.method, f.methodVersion ?? 1);
-  const policy = policyFor(db, periodId);
+  const policy = policyFor(db, periodId), top = finalMax(policy);
   const participation = participationRuleOf(f, policy);
   const shown = (c) => (m?.usesWeights ? c.weight : m?.equalShares ? +(100 / comps.length).toFixed(2) : null);
   for (const c of comps) {
@@ -589,7 +636,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
       sections.push(...st);
       const valid = st.filter((x) => x.valid);
       // aggregation: average of each class's average (UB practice), or all counted students together
-      const counted = (x) => tasks.filter((t) => t.sectionId === x.section?.id && t.response).map((t) => responseScore(t.response)).filter((v) => v != null);
+      const counted = (x) => tasks.filter((t) => t.sectionId === x.section?.id && t.response).map((t) => responseScore(t.response, top)).filter((v) => v != null);
       const score = c.aggregation === 'POOLED'
         ? mean(valid.flatMap(counted))
         : mean(valid.map((x) => x.score));
@@ -600,7 +647,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
       groups[g] = { weight: shown(c), score, required: tasks.length, responded: tasks.filter((t) => t.response).length, invalidSections: st.filter((x) => !x.valid).length, aggregation: c.aggregation, n: ms.n, moe: score == null ? null : ms.moe };
     } else {
       const done = tasks.filter((t) => t.response);
-      const scores = done.map((t) => responseScore(t.response)).filter((v) => v != null);
+      const scores = done.map((t) => responseScore(t.response, top)).filter((v) => v != null);
       const ms = sampleStats(scores, tasks.length);
       groups[g] = { weight: shown(c), score: c.aggregation === 'MEDIAN' ? median(scores) : mean(scores), required: tasks.length, responded: done.length, aggregation: c.aggregation, n: ms.n, moe: !scores.length || c.aggregation === 'MEDIAN' ? null : ms.moe };
     }
@@ -614,7 +661,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
     const moe = combinedMargin(r.breakdown.filter((b) => b.share).map((b) => ({ share: b.share, moe: groups[b.group]?.moe })));
     if (moe != null) {
       const pol = policyFor(db, periodId), ntp = String(tt).startsWith('NTP');
-      const low = Math.max(1, r.final - moe), high = Math.min(MAX_RATING, r.final + moe);
+      const low = Math.max(1, r.final - moe), high = Math.min(top, r.final + moe);
       const lo = interpretation(round2(low), ntp, pol), hi = interpretation(round2(high), ntp, pol);
       margin = { moe, low, high, confidence: confidenceLabel(moe), nearBand: lo !== hi ? [lo, hi] : null };
     }
@@ -682,20 +729,23 @@ export function storeResults(db, p) {
 }
 
 /**
- * FR15/FR16/FR19: per-item results. For each criterion: number of answers, the mean and the
- * distribution of ratings 1..4. Student identities are never part of this.
+ * FR15/FR16/FR19: per-item results. For each criterion and tool scale: number of answers, the mean on the tool's
+ * own scale (max), the same mean on the final scale `to` (score), and the distribution of ratings 1..max.
+ * Low = the score is below the low question line (a line on the final scale). Student identities are never part of this.
  */
-export function itemStats(tasks, lowItem = LOW_ITEM) {
+export function itemStats(tasks, lowItem = LOW_ITEM, to = MAX_RATING) {
   const m = new Map();
   for (const t of tasks) {
     if (!t.response || t.response.redacted) continue;
+    const max = t.response.max || MAX_RATING;
     for (const [cid, v] of Object.entries(t.response.answers)) {
-      const x = m.get(cid) || { criterionId: cid, n: 0, sum: 0, dist: Array(MAX_RATING).fill(0) };
-      x.n++; x.sum += v; if (v >= 1 && v <= MAX_RATING) x.dist[v - 1]++;
-      m.set(cid, x);
+      const k = `${cid}|${max}`;
+      const x = m.get(k) || { key: k, criterionId: cid, max, n: 0, sum: 0, dist: Array(max).fill(0) };
+      x.n++; x.sum += v; if (v >= 1 && v <= max) x.dist[v - 1]++;
+      m.set(k, x);
     }
   }
-  return [...m.values()].map((x) => ({ ...x, mean: x.sum / x.n, low: x.sum / x.n < lowItem, cut: lowItem }));
+  return [...m.values()].map((x) => { const mean = x.sum / x.n, score = convertScore(mean, x.max, to); return { ...x, mean, score, top: to, low: score < lowItem, cut: lowItem }; });
 }
 
 // ---------- tasks / workflow ----------
@@ -1141,13 +1191,14 @@ export function commentParts(c) {
 export const PLAN_OUTCOMES = { improved: 'Improved', 'not-yet': 'Not improved yet', cancelled: 'Cancelled' };
 /** Average answer per form category for one person in a period (only the evaluations that count). */
 export function categoryAverages(db, periodId, targetId) {
+  const top = periodMax(db, periodId);
   const valid = new Set(db.sections.filter((s) => s.facultyId === targetId).map((s) => sectionStats(db, periodId, s.id, participationFor(db, periodId, s))).filter((s) => s.valid).map((s) => s.section.id));
   const out = {};
   for (const t of db.tasks) {
     if (t.periodId !== periodId || t.targetId !== targetId || !t.response || t.response.redacted) continue;
     if (t.group === 'ST' && !valid.has(t.sectionId)) continue;
     const ins = formOfTask(db, t);
-    for (const it of ins?.items || []) { const v = t.response.answers[it.criterionId]; if (v != null) (out[itemCategory(it)] ||= []).push(v); }
+    for (const it of ins?.items || []) { const v = t.response.answers[it.criterionId]; if (v != null) (out[itemCategory(it)] ||= []).push(convertScore(v, t.response.max || MAX_RATING, top)); }
   }
   return Object.fromEntries(Object.entries(out).map(([c, xs]) => [c, xs.reduce((a, b) => a + b, 0) / xs.length]));
 }
@@ -1164,8 +1215,9 @@ export function planProgress(db, plan) {
     const after = computeTarget(db, p.id, plan.targetId);
     if (after.final == null) continue;
     const ca = categoryAverages(db, plan.periodId, plan.targetId), cb = categoryAverages(db, p.id, plan.targetId);
-    return { before: before.final, after: after.final, next: p, change: after.final - (before.final ?? after.final),
-      areas: plan.areas.map((a) => ({ area: a, before: ca[a] ?? null, after: cb[a] ?? null })) };
+    const was = periodMax(db, plan.periodId), now = periodMax(db, p.id), on = (x) => convertScore(x, was, now); // a different final scale: compared on the later one
+    return { before: before.final, after: after.final, next: p, beforeOnNext: on(before.final), rescaled: was !== now, change: after.final - (on(before.final) ?? after.final),
+      areas: plan.areas.map((a) => ({ area: a, before: on(ca[a] ?? null), after: cb[a] ?? null })) };
   }
   return { before: before.final, after: null, next: null, areas: [] };
 }
@@ -1175,4 +1227,29 @@ export function planStatus(plan, now = today()) {
   if (!plan.acknowledgedAt) return ['pending', 'Waiting to be read'];
   if (plan.reviewBy < now) return ['overdue', 'Due for review'];
   return ['info', 'In progress'];
+}
+
+/* ---------- comments, grouped for reading ---------- */
+/**
+ * Comments grouped by the evaluation form they were written on (the versions of one tool together), in the order of
+ * Evaluation tools. taskOf: the task of each item (the items can be tasks or rows built on them).
+ * Forms with the same name (the Dean's form for college faculty and for Basic Education; one form for two rater groups)
+ * say who is rated, who answered, and where.
+ */
+export function commentsByForm(db, items, taskOf = (x) => x) {
+  const types = Object.keys(TARGET_TYPES), order = (db.evaluatorGroups || []).map((g) => g.id);
+  const m = new Map();
+  for (const x of items) {
+    const t = taskOf(x), ins = formOfTask(db, t);
+    const k = ins ? toolKey(ins) : `?|${t.group}`;
+    const g = m.get(k) || { key: k, type: ins?.targetType, group: t.group, name: ins ? toolName(db, ins) : `Evaluation by the ${groupName(db, t.group)}`, versions: new Set(), items: [] };
+    if (ins) g.versions.add(ins.version || 1);
+    g.items.push(x); m.set(k, g);
+  }
+  const named = (list, add) => { const n = {}; for (const g of list) n[g.name] = (n[g.name] || 0) + 1; for (const g of list) if (n[g.name] > 1) g.name += add(g); };
+  const part = (g, i) => (g.key.startsWith('?|') ? '' : g.key.split('|')[i]);
+  named([...m.values()], (g) => (g.type ? ` · ${TARGET_TYPES[g.type]}` : ''));
+  named([...m.values()], (g) => ` · answered by ${groupName(db, g.group)}`);
+  named([...m.values()], (g) => [part(g, 2) && ` · ${deptName(db, part(g, 2))}`, part(g, 3) && ` · ${CLASS_TYPES[part(g, 3)] || part(g, 3)}`].filter(Boolean).join(''));
+  return [...m.values()].sort((a, b) => types.indexOf(a.type) - types.indexOf(b.type) || order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
 }

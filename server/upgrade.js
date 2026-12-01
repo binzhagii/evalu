@@ -157,6 +157,21 @@ export function upgradeData(db) {
   const answered = new Set(db.tasks.filter((t) => t.response && t.sectionId).map((t) => t.sectionId));
   for (const s of db.sections.filter((x) => x.exempt == null)) set(s, 'exempt', saysExempt(s, isPastClass(db, s) || answered.has(s.id) ? earlier : pattern));
 
+  // Comments are now shown word for word. Periods students already answered in (closed, or open with answers) keep the
+  // minimum of students they were evaluated under; done once, so a new database or a later period is not affected.
+  db.settings ||= {};
+  if (!db.settings.commentsWordForWord) {
+    const before = { minAnonymity: 2, ...(db.policies?.at(-1)?.policy || {}) }.minAnonymity; // the minimum in force until now
+    // (a period's own rules had the minimum until now; a closed one given UB's starting rules just above gets it here)
+    for (const p of db.periods) {
+      const answered = p.status !== 'open' || db.tasks.some((t) => t.periodId === p.id && t.group === 'ST' && t.response);
+      if (!answered) { if (p.policy && 'minAnonymity' in p.policy) { delete p.policy.minAnonymity; changed = true; } } // nobody answered yet: word for word
+      else if (!p.policy) set(p, 'policy', { ...currentPolicy(db), minAnonymity: before });
+      else if (!('minAnonymity' in p.policy)) set(p.policy, 'minAnonymity', before);
+    }
+    set(db.settings, 'commentsWordForWord', true);
+  }
+
   // periods closed before they remembered their people: the category is in each stored result's formula
   for (const p of db.periods.filter((x) => x.status === 'closed' && !x.people)) {
     set(p, 'people', Object.fromEntries(db.results.filter((r) => r.periodId === p.id).map((r) => {

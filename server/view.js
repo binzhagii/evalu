@@ -1,7 +1,7 @@
 // What each signed-in user is allowed to see (FR2, NFR5, NFR6).
 // The browser gets a copy of the data with the same shape as before, but with
 // everything the user may not see removed. The pages then work as they did.
-import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor } from '../src/lib/logic.js';
+import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor, commentMinimum } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
@@ -17,13 +17,13 @@ export function viewFor(db, user) {
     ['dean', 'chair', 'principal', 'aprincipal'].includes(user.position) ? db.sections.filter((s) => s.dept === user.dept).map((s) => s.id) : [],
   );
   const withComment = (r, allowed) => ({ ...r, comment: allowed && r.comment ? decryptText(r.comment) : null });
-  // Anonymity (policy): students' comments about a teacher are shown only when enough students answered,
-  // so a comment can't be traced to one of very few students.
+  // Students' comments are shown word for word. A period evaluated under the earlier rule (comments only when at least
+  // N students of that teacher answered) keeps it (commentMinimum).
   const stAnswered = new Map();
   for (const t of db.tasks) if (t.group === 'ST' && t.response) { const k = t.periodId + '|' + t.targetId; stAnswered.set(k, (stAnswered.get(k) || 0) + 1); }
   const shown = (t, r) => {
     if (t.group !== 'ST') return r;
-    const enough = (stAnswered.get(t.periodId + '|' + t.targetId) || 0) >= (policyFor(db, t.periodId).minAnonymity || 0);
+    const enough = (stAnswered.get(t.periodId + '|' + t.targetId) || 0) >= commentMinimum(period.get(t.periodId));
     return { ...r, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
   };
 

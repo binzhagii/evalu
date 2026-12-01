@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useApp } from '../lib/store';
 import {
   computeTarget, deptName, groupName, interpretation, bandTable, policyFor, ruleWords, DEFAULT_POLICY, round2, targetsOf, personIn,
-  formOfTask, itemStats, itemCategory, responseScore, commentParts,
+  formOfTask, itemStats, itemCategory, responseScore, commentParts, toolMax, periodMax, convertScore,
 } from '../lib/logic';
 import { Select, PrintButton, Empty } from '../ui';
 
@@ -110,7 +110,9 @@ export function evalSheetsOf(db, periodId, res) {
 export function EvalSheet({ db, period, res, sheet }) {
   const { user } = useApp(); // other people's usernames are only sent to HR; your own you always know
   const ins = formOfTask(db, sheet.tasks[0]);
-  const stats = new Map(itemStats(sheet.tasks).map((x) => [x.criterionId, x]));
+  // averages on the tool's own scale (1 to max); the over-all also on the final scale when it is different
+  const max = toolMax(ins), top = periodMax(db, period.id);
+  const stats = new Map(itemStats(sheet.tasks, undefined, max).map((x) => [x.criterionId, x]));
   const text = (id) => db.criteria.find((c) => c.id === id)?.text || id;
   const cats = [];
   for (const it of ins?.items || []) {
@@ -121,7 +123,8 @@ export function EvalSheet({ db, period, res, sheet }) {
   }
   for (const c of cats) c.mean = mean(c.items.map((i) => i.mean).filter((x) => x != null));
   const weighted = cats.length > 0 && cats.every((c) => c.weight > 0);
-  const overall = mean(sheet.tasks.map((t) => responseScore(t.response)).filter((x) => x != null));
+  const overall = mean(sheet.tasks.map((t) => responseScore(t.response, max)).filter((x) => x != null));
+  const onFinal = convertScore(overall, max, top);
   const named = !(cats.length === 1 && cats[0].name === 'General');
   const label = (c, i) => (named ? `${ROMAN[i] || i + 1}. ${c.name}` : 'Questions');
   const t = termParts(period.name);
@@ -131,6 +134,7 @@ export function EvalSheet({ db, period, res, sheet }) {
     ...(sheet.section ? [['Subject', sheet.section.subject], ['Section', sheet.section.code]] : []),
     ['Department', schoolOf(db, res)],
     ['Respondents', sheet.tasks.length],
+    ...(max !== 4 ? [['Rating scale', `1 to ${max}`]] : []),
   ];
   return (
     <div className="ub-page eval-sheet">
@@ -148,7 +152,8 @@ export function EvalSheet({ db, period, res, sheet }) {
         <tbody>
           {named && cats.map((c, i) => <tr key={c.name}><td>{label(c, i)}</td><td>{two(weighted ? (c.mean ?? 0) * c.weight / 100 : c.mean)}</td></tr>)}
           <tr><td>OVER-ALL</td><td>{two(overall)}</td></tr>
-          <tr><td>INTERPRETATION</td><td>{overall == null ? '—' : interpretation(overall, isNtp(res.type), policyFor(db, period.id)).toUpperCase()}</td></tr>
+          {max !== top && <tr><td>OVER-ALL ON THE FINAL SCALE (1 TO {top})</td><td>{two(onFinal)}</td></tr>}
+          <tr><td>INTERPRETATION</td><td>{overall == null ? '—' : interpretation(onFinal, isNtp(res.type), policyFor(db, period.id)).toUpperCase()}</td></tr>
         </tbody>
       </table>
       {cats.map((c, i) => (

@@ -1,12 +1,11 @@
 // Every change the app can make. Each action says who may run it and checks its input.
 // run(db, args, user) receives a COPY of the data; the API saves it only if run() succeeds.
 // FR numbers refer to Table 8 of the manuscript.
-import { randomInt } from 'node:crypto';
 import {
   GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, needsDept, uid, userById, periodById, targetType, defaultEvaluatorGroups, groupName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
-  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES,
-  evaluatorGroups, groupsOf, ratingGroups, toolStatus, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, asPercentages, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
+  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
+  evaluatorGroups, groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, asPercentages, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
 } from '../src/lib/logic.js';
 import { HttpError } from './http.js';
@@ -15,6 +14,7 @@ import { deleteUserSessions, addAudit } from './db.js';
 import { seedDatabase } from './seed.js';
 import { installUbForms, UB_FORM_MARK } from '../src/lib/ubInstall.js';
 import { importClasses, importStaffList } from './imports.js';
+import { outbox, retryFailed } from './mail.js';
 
 const HR = ['HR'];
 const DIR = ['DIR'];
@@ -44,14 +44,14 @@ const period = (db, id) => find(db.periods, id, 'Evaluation period');
 const instrument = (db, id) => find(db.instruments, id, 'Form');
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-/** Keep only answers for this form's items, each a whole number 1–4 (UB's 4-point scale). */
+/** Keep only answers for this form's items, each a whole number from 1 to the tool's highest rating (4 on UB's tools). */
 function cleanAnswers(answers, ins) {
-  const out = {};
+  const out = {}, max = toolMax(ins);
   if (answers && typeof answers === 'object') {
     for (const it of ins.items) {
       const v = answers[it.criterionId];
       if (v == null) continue;
-      if (!Number.isInteger(v) || v < 1 || v > MAX_RATING) fail(`Each answer must be a rating from 1 to ${MAX_RATING}.`);
+      if (!Number.isInteger(v) || v < 1 || v > max) fail(`Each answer must be a rating from 1 to ${max}.`);
       out[it.criterionId] = v;
     }
   }
@@ -110,11 +110,8 @@ function enroll(db, user, sectionIds) {
     if (!want.has(s.id) && has) s.studentIds = s.studentIds.filter((x) => x !== user.id);
   }
 }
-/** A readable temporary password (no 0/O or 1/l/I to mix up). */
-function tempPassword() {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  return Array.from({ length: 10 }, () => abc[randomInt(abc.length)]).join('');
-}
+/** The first password: the person's ID (their username, e.g. the student number). It must be changed at the first sign-in. */
+const firstPassword = (u) => u.username;
 function checkNewPassword(pw, u) {
   if (typeof pw !== 'string' || pw.length < 8) fail('Your new password must be at least 8 characters.');
   if (pw.length > 200) fail('Your new password is too long.');
@@ -319,6 +316,7 @@ export const actions = {
         answers: clean,
         weights: effectiveWeights(ins), // fixed at submission (category and item weights)
         instrumentId: ins.id,           // the form version answered
+        max: toolMax(ins),              // its highest rating: scores are put on the final scale from it
         comment: c ? encryptText(c) : null,
         submittedAt: new Date().toISOString(),
       };
@@ -369,11 +367,13 @@ export const actions = {
   /* ---------- HR: accounts ---------- */
   createUser: {
     roles: HR,
-    async run(db, args) {
-      const password = tempPassword();
-      const u = { id: uid('u'), ...accountFields(db, args), passwordHash: await hashPassword(password), active: true, mustChangePassword: true, tempPassword: encryptText(password) };
+    async run(db, args, _user, ctx) {
+      const u = { id: uid('u'), ...accountFields(db, args), active: true, mustChangePassword: true };
+      const password = firstPassword(u);
+      Object.assign(u, { passwordHash: await hashPassword(password), tempPassword: encryptText(password) });
       db.users.push(u);
       enroll(db, u, args.sectionIds);
+      ctx?.emails?.push({ userId: u.id, kind: 'account' });
       return { id: u.id, username: u.username, tempPassword: password };
     },
   },
@@ -538,14 +538,39 @@ export const actions = {
     async run(db, { userId }, user, ctx) {
       const u = account(db, userId);
       if (u.id === user.id) fail('Use "My account" to change your own password.');
-      const password = tempPassword();
+      const password = firstPassword(u);
       u.passwordHash = await hashPassword(password);
       u.mustChangePassword = true;
       u.tempPassword = encryptText(password);
       ctx.afterSave.push(() => deleteUserSessions(u.id));
+      ctx.emails?.push({ userId: u.id, kind: 'reset' });
       return { username: u.username, tempPassword: password };
     },
   },
+  /** The account email again (username and first password), for someone who has not signed in yet. */
+  resendAccountEmail: {
+    roles: HR,
+    run(db, { userId }, _user, ctx) {
+      const u = account(db, userId);
+      if (!u.mustChangePassword) fail(`${u.name} has already chosen their own password.`, 409);
+      if (u.active === false) fail(`${u.name} is deactivated.`, 409);
+      ctx?.emails?.push({ userId: u.id, kind: 'account' });
+      return { name: u.name, email: u.email };
+    },
+  },
+  /** Everyone who has not signed in yet, with their first password, for a mail merge or printed slips. Every download is recorded. */
+  firstPasswordList: {
+    roles: HR,
+    readOnly: true,
+    run(db, _args, user) {
+      const rows = db.users.filter((u) => u.active !== false && u.mustChangePassword && u.tempPassword).map((u) => ({ name: u.name, email: u.email, username: u.username, role: ROLES[u.role], department: deptName(db, u.dept), password: decryptText(u.tempPassword) }));
+      addAudit(user, 'firstPasswordList', `Downloaded the first passwords of ${rows.length} account(s) not signed in yet`);
+      return { rows };
+    },
+  },
+  /** The emails: whether sending is set up, the counts, and the latest ones. */
+  emailOutbox: { roles: HR, readOnly: true, run() { return outbox(); } },
+  retryEmails: { roles: HR, audit: false, run() { return { retried: retryFailed() }; } },
   /** HR looks up a temporary password again (e.g. after reloading the page). Kept only until the person sets their own; every look is logged. */
   showTempPassword: {
     roles: HR,
@@ -602,8 +627,9 @@ export const actions = {
   /** FR6: the words that make a subject not evaluated. Earlier semesters, and classes already answered, stay as they are. */
   setExemptWords: {
     roles: HR,
-    run(db, { words }) {
+    run(db, { words, base }) {
       if (!Array.isArray(words)) fail('Type the words first.');
+      if (Array.isArray(base) && JSON.stringify(base) !== JSON.stringify(exemptWords(db))) fail('Someone changed the list of words after you opened this page. Reload the page to see it, then make your change again.', 409);
       const list = [];
       for (const w of words) {
         const v = text(w, 'Word', 60).replace(/\s+/g, ' ');
@@ -643,7 +669,7 @@ export const actions = {
    */
   importClassList: {
     roles: HR,
-    async run(db0, { csv, dept, term, preview, drop, deptOf, replace }) {
+    async run(db0, { csv, dept, term, preview, drop, deptOf, replace }, _user, ctx) {
       // preview: check the whole file on a copy and report what would happen; nothing is saved
       const db = preview ? structuredClone(db0) : db0;
       if (typeof csv !== 'string' || !csv.trim()) fail('Paste or choose the class list first.');
@@ -661,11 +687,12 @@ export const actions = {
         warnings: r.warnings.slice(0, 50), errors: r.errors.slice(0, 50), errorCount: r.errors.length, corrected: r.corrected, guessed: r.guessed.slice(0, 500), guessedCount: r.guessedCount,
         teacherChanges: r.teacherChanges, replaced: r.teacherChanges.filter((x) => x.replaced).length, removedOld: r.teacherChanges.reduce((n, x) => n + (x.removed || 0), 0), notEvaluated: r.notEvaluated.slice(0, 50).map((s) => `${s.code} · ${s.subject}`), notEvaluatedCount: r.notEvaluated.length };
       if (preview) return { ...out, preview: true, newClasses: db.sections.filter((x) => !db0.sections.some((y) => y.id === x.id)).map((x) => `${x.code} · ${x.subject} (${x.studentIds.length} students)`).slice(0, 50) };
-      // first password = the student ID / the teacher's username (they must change it at the first sign-in)
+      // first password = their ID: the student ID / the teacher's username (they must change it at the first sign-in)
       const all = [...r.freshTeachers, ...r.fresh];
       for (let i = 0; i < all.length; i += 16) {
-        await Promise.all(all.slice(i, i + 16).map(async (u) => { u.passwordHash = await hashPassword(u.username); u.tempPassword = encryptText(u.username); }));
+        await Promise.all(all.slice(i, i + 16).map(async (u) => { u.passwordHash = await hashPassword(firstPassword(u)); u.tempPassword = encryptText(firstPassword(u)); }));
       }
+      for (const u of all) ctx?.emails?.push({ userId: u.id, kind: 'account' });
       return out;
     },
   },
@@ -689,7 +716,7 @@ export const actions = {
   /** Deans, program chairs, office heads, staff…: one row per person (name, UB email, position, department or office). */
   importStaff: {
     roles: HR,
-    async run(db0, { csv, preview }) {
+    async run(db0, { csv, preview }, _user, ctx) {
       const db = preview ? structuredClone(db0) : db0;
       if (typeof csv !== 'string' || !csv.trim()) fail('Paste or choose the staff list first.');
       if (csv.length > 500000) fail('The list is too long. Import it in parts.');
@@ -697,7 +724,7 @@ export const actions = {
       const out = { rows: r.rows, created: r.made.length, existing: r.existing, summary: r.summary.slice(0, 100), errors: r.errors.slice(0, 50), errorCount: r.errors.length };
       if (preview) return { ...out, preview: true };
       const passwords = [];
-      for (const u of r.made) { const pw = tempPassword(); u.passwordHash = await hashPassword(pw); u.tempPassword = encryptText(pw); passwords.push({ name: u.name, username: u.username, email: u.email, tempPassword: pw }); }
+      for (const u of r.made) { const pw = firstPassword(u); u.passwordHash = await hashPassword(pw); u.tempPassword = encryptText(pw); passwords.push({ name: u.name, username: u.username, email: u.email, tempPassword: pw }); ctx?.emails?.push({ userId: u.id, kind: 'account' }); }
       return { ...out, passwords }; // shown once; HR can look one up again under People & sign-in
     },
   },
@@ -798,6 +825,13 @@ export const actions = {
       if (next < today()) fail('Choose a new deadline: the old one has passed, so the period would close again by itself.');
       p.deadline = next; p.lastAuto = null;
       if (p.auto) delete p.auto.closeNotice;
+      // a tool that has a newer version since: the evaluations still to answer keep the version this period was answered on
+      const pins = {};
+      for (const t of db.tasks.filter((x) => x.periodId === p.id && x.response?.instrumentId)) {
+        const ins = db.instruments.find((i) => i.id === t.response.instrumentId);
+        if (ins && toolStatus(ins) === 'old') pins[toolKey(ins)] = ins.id;
+      }
+      if (Object.keys(pins).length) (p.auto ||= {}).toolPins = pins; else if (p.auto) delete p.auto.toolPins;
       p.status = 'open';
       p.thresholdChecked = false;
       db.results = (db.results || []).filter((r) => r.periodId !== p.id); // computed again when it is closed
@@ -809,6 +843,8 @@ export const actions = {
       const p = period(db, periodId);
       if (p.status !== 'closed') fail('Close the period before releasing results.', 409);
       const next = STAGES[STAGES.indexOf(p.releaseStage) + 1] || fail('Results are already fully released.', 409);
+      // FR17: never past the VPs without a VP to approve
+      if (!directors(db).length) fail('There is no active Vice President account, so nobody could approve these results. Add or reactivate the VP accounts under People & sign-in first.', 409);
       if (next === 'faculty') {
         // FR17: every VP must approve before faculty see anything
         const waiting = pendingApprovals(db, p);
@@ -963,6 +999,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId, evaluatorId, targetId }) {
       const p = period(db, periodId);
+      if (p.status !== 'open') fail('This period is closed: its results are already computed. Reopen it first.', 409);
       const ev = userById(db, evaluatorId), tg = userById(db, targetId);
       if (!ev || !tg) fail('Choose an evaluator and a person to evaluate.');
       if (ev.id === tg.id) fail('A person cannot evaluate themselves.');
@@ -1085,6 +1122,26 @@ export const actions = {
       const i = editableForm(db, instrumentId);
       if (i.name.includes(UB_FORM_MARK)) fail("UB's own tools keep their names.", 409);
       i.name = text(name, 'Tool name', 120).replace(UB_FORM_MARK, '').trim() || fail('Tool name is required.');
+    },
+  },
+  /**
+   * The ratings of a draft tool: 1 to max (2 to 10) and a word for each (only the lowest and the highest are needed).
+   * Answers are put on the final scale when ratings are computed, so tools with different scales can be combined.
+   */
+  setFormScale: {
+    roles: HR,
+    run(db, { instrumentId, max, words }) {
+      const i = editableForm(db, instrumentId);
+      const m = Number(max);
+      if (!Number.isInteger(m) || m < SCALE_LOWEST || m > SCALE_HIGHEST) fail(`The highest rating must be a whole number from ${SCALE_LOWEST} to ${SCALE_HIGHEST}.`);
+      const list = Array.isArray(words) ? words : startingWords(i, m);
+      if (list.length !== m) fail(`Give one word (or nothing) for each rating from 1 to ${m}.`);
+      const w = list.map((x, k) => (x == null || x === '' ? '' : text(x, `The word for ${k + 1}`, 60)));
+      const plain = { ...i, scale: undefined };
+      // 1-4 with UB's words is the starting scale: nothing to keep
+      if (m === MAX_RATING && JSON.stringify(w) === JSON.stringify(scaleOf(plain))) delete i.scale;
+      else i.scale = { max: m, words: w };
+      return { max: m };
     },
   },
   /** Type a new indicator straight into a part. The same wording in the question bank is reused, so results can be compared. */
@@ -1236,8 +1293,10 @@ export const actions = {
   // Approved versions never change: a change is always a new version. HR only encodes approved policy.
   saveFormulaDraft: {
     roles: HR,
-    run(db, { id, targetType: tt, dept, config }, user) {
+    run(db, { id, targetType: tt, dept, config, baseEdits }, user) {
       db.formulas ||= [];
+      const edited = id && db.formulas.find((x) => x.id === id);
+      if (edited && baseEdits != null && (edited.meta.log?.length || 0) !== baseEdits) fail(`${edited.meta.log?.at(-1)?.by || 'Someone'} changed this draft after you opened it. Reload the page to see the change, then make yours again.`, 409);
       const clean = cleanFormula(config, (db.evaluatorGroups || []).filter((g) => g.active !== false).map((g) => g.id));
       if (id) {
         const f = formulaRec(db, id);
@@ -1372,20 +1431,24 @@ export const actions = {
    */
   setPolicy: {
     roles: HR,
-    run(db, { policy: p = {}, reason }, user) {
+    run(db, { policy: p = {}, reason, baseVersion }, user) {
+      const now = db.policies?.at(-1);
+      if (baseVersion != null && (now?.version || 0) !== baseVersion) fail(`${now?.byName || 'Someone'} saved the rules (version ${now?.version}) after you opened this page. Reload the page to see their change, then make yours again.`, 409);
       const why = text(reason, 'Reason for the change', 500);
       if (why.length < 5) fail('Write a short reason for the change (for example, "HRMC memo of 2026-11-20").');
-      const bands = Array.isArray(p.bands) ? p.bands.map((b, i) => number(b, ['Outstanding', 'Satisfactory', 'Fair'][i] + ' starts at', 1, 4)) : fail('Enter the rating bands.');
+      const top = p.scaleMax == null ? MAX_RATING : number(p.scaleMax, 'The highest final rating', SCALE_LOWEST, SCALE_HIGHEST);
+      if (!Number.isInteger(top)) fail('The highest final rating must be a whole number.');
+      const bands = Array.isArray(p.bands) ? p.bands.map((b, i) => number(b, ['Outstanding', 'Satisfactory', 'Fair'][i] + ' starts at', 1, top)) : fail('Enter the rating bands.');
       if (bands.length !== 3 || !(bands[0] > bands[1] && bands[1] > bands[2])) fail('The rating bands must go down: Outstanding > Satisfactory > Fair.');
       const next = {
         participationRule: ['more', 'atleast', 'none'].includes(p.participationRule) ? p.participationRule : fail('Choose when a class counts.'),
         participationPercent: number(p.participationPercent, 'Participation %', 1, p.participationRule === 'more' ? 99 : 100),
         participationMin: Math.round(number(p.participationMin ?? 1, 'Minimum number of answers', 1, 50)),
+        scaleMax: top,
         bands,
-        lowItem: number(p.lowItem, 'Low item cutoff', 1, 4),
+        lowItem: number(p.lowItem, 'Low question line', 1, top),
         decimals: number(p.decimals, 'Decimal places', 0, 4),
         missingGroup: ['reweight', 'incomplete'].includes(p.missingGroup) ? p.missingGroup : fail('Choose what happens when an evaluator group is missing.'),
-        minAnonymity: number(p.minAnonymity, 'Minimum students for comments', 0, 50),
         autoRelease: p.autoRelease === true,
         approvalMode: ['all', 'any', 'count'].includes(p.approvalMode) ? p.approvalMode : fail('Choose how many VPs must approve.'),
         approvalCount: number(p.approvalCount ?? 1, 'Number of VPs', 1, 20),
@@ -1414,7 +1477,7 @@ export const actions = {
     run(db, { csv }) {
       if (typeof csv !== 'string' || !csv.trim()) fail('Paste the records first.');
       if (csv.length > 500000) fail('Too many rows at once. Import them in parts.');
-      const errors = [];
+      const errors = [], top = finalMax(currentPolicy(db));
       let added = 0;
       csv.split(/\r?\n/).forEach((line, i) => {
         if (!line.trim()) return;
@@ -1425,9 +1488,9 @@ export const actions = {
         if (!u || !isEvaluatee(u)) return errors.push(`Row ${n}: "${who}" is not an evaluated person's account.`);
         if (!label) return errors.push(`Row ${n}: the period label is missing.`);
         const v = Number(score);
-        if (!Number.isFinite(v) || v < 1 || v > MAX_RATING) return errors.push(`Row ${n}: the final score must be from 1 to ${MAX_RATING}.`);
+        if (!Number.isFinite(v) || v < 1 || v > top) return errors.push(`Row ${n}: the final score must be from 1 to ${top}.`);
         if (db.pastResults.some((r) => r.userId === u.id && r.periodLabel.toLowerCase() === label.toLowerCase())) return errors.push(`Row ${n}: ${u.name} already has a record for "${label}".`);
-        db.pastResults.push({ id: uid('pr'), userId: u.id, periodLabel: label.slice(0, 80), final: Math.round(v * 100) / 100, note: rest.join(', ').slice(0, 200) || null, importedAt: new Date().toISOString() });
+        db.pastResults.push({ id: uid('pr'), userId: u.id, periodLabel: label.slice(0, 80), final: Math.round(v * 100) / 100, note: rest.join(', ').slice(0, 200) || null, importedAt: new Date().toISOString(), ...(top !== MAX_RATING && { scaleMax: top }) });
         added++;
       });
       return { added, errors: errors.slice(0, 50), errorCount: errors.length };
@@ -1558,6 +1621,7 @@ export function describeAction(name, args, db, result) {
   if (name === 'followAllDepartments') return `${TARGET_TYPES[args.targetType]}: ${deptName(db, args.dept)} would follow all departments again · basis: ${args.basis}`;
   if (name === 'addGroupWithFormula') return `${TARGET_TYPES[args.targetType]} ← ${result?.name} (formula draft v${result?.version})`;
   if (name === 'discardForm') return `discarded: ${result?.discarded}`;
+  if (name === 'setFormScale') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${i?.version || 1} · ratings 1 to ${result?.max}`; }
   if (name === 'useForm') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${result?.version} · ${result?.scheduled ? 'starts with the next evaluation period' : 'in use'}`; }
   if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${TARGET_TYPES[f.targetType]}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
   if (name === 'createPeriod' && result?.started?.length) return `name: ${args.name} · formula(s) started with this period: ${result.started.join(', ')}`;

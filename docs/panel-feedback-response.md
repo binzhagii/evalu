@@ -13,7 +13,7 @@ they cannot be solved by code and are not claimed here.
 | Half + 1 rule checked by hand | Enforced automatically per class, with alerts before the deadline |
 | Weights and formulas live inside spreadsheet cells | Policy & rules page: threshold, bands, rounding, missing-group rule, approvals; **every change is a version with a reason**, and each period keeps the version it was computed with |
 | Result release by hand; no record of who saw what | HR → VP approval (or return with reason) → faculty, enforced by the server; every view and change logged in a **tamper-evident** audit log |
-| Comments typed and distributed manually | Comments encrypted in the database, released without names, hidden when too few students answered |
+| Comments typed and distributed manually | Comments encrypted in the database, released word for word without names |
 | No comparison between periods | Period-to-period comparison that warns when rules or forms differ |
 
 ## The five priorities and what was done
@@ -21,7 +21,7 @@ they cannot be solved by code and are not claimed here.
 ### 1. Dynamic formula and policy management
 - New **Policy & rules** page (HR). Configurable without code: participation % and "plus one", rating bands,
   low-item cutoff, decimal places, what happens when an evaluator group is missing (re-weight or no final rating),
-  minimum students before comments are shown, and how many VPs must approve.
+  and how many VPs must approve.
 - Every change needs a **reason** and becomes a **new version** (who, when, why, before → after).
 - **Open periods follow** the change; **closed periods keep** the version they were evaluated under, so past results
   never change. The version used is shown on each period.
@@ -32,8 +32,8 @@ they cannot be solved by code and are not claimed here.
 - The approval rule is configurable: every VP, any one VP, or a set number (so one VP on leave cannot block all results).
 - A VP can **return results to HR with a reason**; HR is notified, approvals are reset, and the return is shown on the period.
 - Release to faculty is refused by the server until the approval rule is met.
-- Anonymity: students' comments about a teacher are hidden from the teacher, dean and VP when fewer than the minimum
-  number of students answered; students' submission times are never sent outside HR (prevents timestamp matching).
+- Anonymity: comments are shown word for word without the name of who wrote it, and students' submission times are
+  never sent outside HR (prevents timestamp matching).
 - Evidence: TC-15–TC-21, TC-24, TC-30.
 
 ### 3. Audit trail and accountability
@@ -244,7 +244,7 @@ The developer test of 20 November 2026 found six defects; they are fixed and re-
 | Idea | Taken from | What evalU does | Which UB problem it targets |
 |---|---|---|---|
 | **QR code per class** | Explorance Blue, Watermark (easy access raises response rates) | HR prints a QR card per class (Class lists), or the teacher shows it in class (My results). Scanning opens evalU; after signing in, that class's evaluation opens directly. The QR holds only a link: students still sign in, and only students on the class list have an evaluation. | Low participation (classes excluded below half + 1) |
-| **Comment analysis** | Explorance MLY; Central Philippine University (sentiment analysis) | Each comment is tagged positive / negative / mixed / neutral, marked if it is a suggestion, and sorted into topics (clarity, feedback and grading, punctuality, preparation, approachability, pace, activities, language, professional growth). Summaries appear in Reports and in Analytics ("What the comments are about"), with a Key finding for the most negative topic. Built-in English and Filipino/Taglish word lists; nothing is sent to an outside AI service. | Manual comment handling; limited analytics |
+| **Comment analysis** | Explorance MLY; Central Philippine University (sentiment analysis) | Each comment shows the topics it mentions (clarity, feedback and grading, punctuality, preparation, approachability, pace, activities, language, professional growth). Comments are grouped by evaluation form, with a count per form, and can be filtered by department, topic and words. Analytics shows how many comments mention each topic ("What the comments are about"). Built-in English and Filipino/Taglish word lists; nothing is sent to an outside AI service. | Manual comment handling; limited analytics |
 
-Evidence: TC-49 and TC-50 (comment analysis); the QR flow was checked in the browser (scan link → sign in → the class's evaluation opens).
-Limit: the comment tags are a reading aid based on word lists; they can miss sarcasm, so the comments stay visible next to their tags.
+Evidence: TC-49 and TC-50 (comment topics), TC-151 (grouping by form); the QR flow was checked in the browser (scan link → sign in → the class's evaluation opens).
+Limit and change: an earlier version also tagged each comment positive / negative / mixed and marked suggestions. It was removed (2 December 2026) because word lists can't tell sarcasm: "Magaling talaga magturo para bumagsak" was tagged positive, so a complaint could be shown as praise to the teacher and left out of a "negative" filter. evalU now only says what a comment mentions; people judge its tone by reading it.

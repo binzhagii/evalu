@@ -16,10 +16,10 @@ const DONE = {
   addAssignment: 'Evaluation added', removeTask: 'Evaluation removed',
   importClassList: 'Class list imported', setStudentDepts: 'Departments confirmed', createSection: 'Class added', deleteSection: 'Class deleted', setSectionEvaluated: 'Class saved', setExemptWords: 'Words saved', setClassType: 'Class type changed',
   importPastResults: 'Earlier records imported', deletePastResult: 'Record deleted',
-  createUser: 'Account created', updateUser: 'Changes saved', resetPassword: 'Password reset', setUserActive: 'Account updated',
+  createUser: 'Account created', updateUser: 'Changes saved', resetPassword: 'Password reset', resendAccountEmail: 'Email added to the outbox', retryEmails: 'Failed emails will be sent again', setUserActive: 'Account updated',
   addDepartment: 'Department added', updateDepartment: 'Department saved', deleteDepartment: 'Department deleted',
   addUbDepartments: 'UB departments added', addEvaluatorGroup: 'Evaluator group created', followAllDepartments: 'Sent to the VP for approval',
-  createForm: 'Draft created', reviseForm: 'Draft created', useForm: 'Tool saved', unscheduleForm: 'Back to draft', discardForm: 'Draft discarded', renameForm: 'Name saved',
+  createForm: 'Draft created', reviseForm: 'Draft created', useForm: 'Tool saved', unscheduleForm: 'Back to draft', discardForm: 'Draft discarded', renameForm: 'Name saved', setFormScale: 'Rating scale saved',
   addFormItem: 'Indicator added', addNewFormItem: 'Indicator added', editFormItem: 'Indicator saved', removeFormItem: 'Indicator removed',
   addFormPart: 'Part added', renameFormPart: 'Part renamed', removeFormPart: 'Part removed', addGroupWithFormula: 'Evaluator group added to a draft', updateEvaluatorGroup: 'Evaluator group saved', deleteEvaluatorGroup: 'Evaluator group removed', restoreEvaluatorGroup: 'Evaluator group restored',
   setDepartmentActive: 'Department saved', moveDepartment: 'Everyone moved',
@@ -70,12 +70,12 @@ export function AppProvider({ children }) {
     })();
   }, [loadData]);
 
-  // Returns { ok: true, user, enter } or { ok: false, error: 'message to show' }.
+  // Returns { ok: true, user, enter } or { ok: false, error: 'message to show', wait: seconds before the next try }.
   // The data is loaded first; enter() then opens the app (the sign-in screen shows "Welcome" in between).
   const login = async (username, password) => {
     try {
       const r = await api('/api/auth/login', { username, password });
-      if (!r.ok) return { ok: false, error: r.data.error || 'Sign-in failed. Please try again.' };
+      if (!r.ok) return { ok: false, error: r.data.error || 'Sign-in failed. Please try again.', wait: Number(r.data.wait) || 0 };
       setError(''); setNotice('');
       const u = r.data.user;
       if (!u.mustChangePassword) await loadData(); // otherwise: choose a new password first

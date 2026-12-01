@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
   TARGET_TYPES, CLASS_TYPES, activeFormula, currentPolicy, defaultFormula, deptName, formGroups, formulaSnapshot, plural, groupName, groupsOf,
-  canSeeAll, computeFinal, computeTarget, howInWords, targetsOf, personIn, methodOf, targetType, toolName, toolParts, toolProblems, toolStatus,
+  canSeeAll, computeFinal, computeTarget, howInWords, targetsOf, personIn, methodOf, targetType, toolName, toolParts, toolProblems, toolStatus, finalMax,
 } from '../lib/logic';
 import { Card, Select, Badge, Icon, useNav, fmt } from '../ui';
 
@@ -52,7 +52,7 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
       <h4>Try it</h4>
       <p className="muted small">Type example ratings. Leave a box empty to see what happens when a group has no rating.</p>
       <div className="row">{groups.map((g) => (
-        <label key={g} className="inline">{groupName(db, g)} <input type="number" step="0.01" min="1" max="4" className="tiny" value={scores[g] ?? ''} placeholder="none" onChange={(e) => setScores({ ...scores, [g]: e.target.value })} /></label>
+        <label key={g} className="inline">{groupName(db, g)} <input type="number" step="0.01" min="1" max={finalMax(currentPolicy(db))} className="tiny" value={scores[g] ?? ''} placeholder="none" onChange={(e) => setScores({ ...scores, [g]: e.target.value })} /></label>
       ))}</div>
       <div className="fx-compare">
         <div><span className="muted">Now</span><b>{fmt(now.final)}</b>{tag(now)}<span className="muted small">{plainHow(now)}</span></div>
