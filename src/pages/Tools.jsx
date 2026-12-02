@@ -67,7 +67,7 @@ function ToolList({ onOpen, filters, setFilters }) {
           <Select value={tt} onChange={set('tt')} aria-label="Who is rated"><option value="">Everyone rated</option>{types.map((k) => <option key={k} value={k}>{TARGET_TYPES[k]}</option>)}</Select>
           <Select value={grp} onChange={set('grp')} aria-label="Rated by"><option value="">Rated by anyone</option>{(db.evaluatorGroups || []).filter((g) => db.instruments.some((i) => i.group === g.id)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</Select>
           <Select value={st} onChange={set('st')} aria-label="Status"><option value="current">Current tools and drafts</option><option value="in-use">In use</option><option value="draft">Drafts ({drafts})</option><option value="scheduled">Starts next period</option><option value="old">Old versions</option><option value="">All versions</option></Select>
-          <input placeholder="Search a tool (optional)" value={q} onChange={(e) => set('q')(e.target.value)} />
+          <input placeholder="Search a tool (optional)" aria-label="Search a tool" value={q} onChange={(e) => set('q')(e.target.value)} />
           {(filters.period || tt || grp || q || st !== 'current') && <button className="ghost" onClick={() => setFilters({ tt: '', grp: '', st: 'current', q: '', period: '' })}>Clear filters</button>}
         </div>
         {period && <PeriodNote period={period} used={used} hasTasks={db.tasks.some((t) => t.periodId === period.id)} />}

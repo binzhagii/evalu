@@ -6,6 +6,9 @@ import { defineConfig } from 'vite'
 const evaluBackend = () => ({
   name: 'evalu-backend',
   async configureServer(server) {
+    // `npm run dev` is for trying evalU on your own computer: demo mode (sample data, password demo1234).
+    // Set EVALU_DEMO=0 to try the real-server behaviour with the dev server.
+    process.env.EVALU_DEMO ??= '1'
     const { handleApi, startAutomation } = await import('./server/api.js')
     startAutomation()
     server.middlewares.use(async (req, res, next) => {

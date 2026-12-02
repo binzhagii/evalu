@@ -1,20 +1,31 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store';
 import { ROLES, POSITIONS, isTeacher } from './lib/logic';
 import { Icon, Avatar, NavContext, NavArgsContext, AskHost } from './ui';
-import { HROverview, VpOverview } from './pages/Overview';
 import Tasks from './pages/Tasks';
-import { Periods, Assignments, Monitor, Classes, AuditLog } from './pages/HR';
-import Tools from './pages/Tools';
-import Departments from './pages/Departments';
-import Reports, { DeptResults } from './pages/Reports';
-import Analytics from './pages/Analytics';
-import Policy from './pages/Policy';
-import Formulas from './pages/Formulas';
-import { Notifications, MyResults } from './pages/Misc';
 import { Accounts, MyAccount, ForcedPasswordChange } from './pages/Accounts';
-import { QR_KEY } from './pages/ClassQr';
+import { QR_KEY } from './lib/scan';
 import './index.css';
+
+// The other pages load the first time they are opened, so a student's phone downloads only what a student uses
+// (the HR, VP and results pages and the chart library are about two thirds of the app).
+const later = (load, name = 'default') => lazy(() => load().then((m) => ({ default: m[name] })));
+const HROverview = later(() => import('./pages/Overview'), 'HROverview');
+const VpOverview = later(() => import('./pages/Overview'), 'VpOverview');
+const Periods = later(() => import('./pages/HR'), 'Periods');
+const Assignments = later(() => import('./pages/HR'), 'Assignments');
+const Monitor = later(() => import('./pages/HR'), 'Monitor');
+const Classes = later(() => import('./pages/HR'), 'Classes');
+const AuditLog = later(() => import('./pages/HR'), 'AuditLog');
+const Tools = later(() => import('./pages/Tools'));
+const Departments = later(() => import('./pages/Departments'));
+const Reports = later(() => import('./pages/Reports'));
+const DeptResults = later(() => import('./pages/Reports'), 'DeptResults');
+const Analytics = later(() => import('./pages/Analytics'));
+const Policy = later(() => import('./pages/Policy'));
+const Formulas = later(() => import('./pages/Formulas'));
+const Notifications = later(() => import('./pages/Misc'), 'Notifications');
+const MyResults = later(() => import('./pages/Misc'), 'MyResults');
 
 const reduceMotion = () => { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 
@@ -109,37 +120,37 @@ function navFor(user, db) {
   const n = [];
   if (user.role === 'HR') {
     n.push(
-      ['home', 'Overview', 'home', <HROverview />, 'Your checklist for this term and a quick look at what needs attention'],
-      ['classes', 'Class lists', 'list', <Classes />, 'They tell evalU which students evaluate which teacher'],
-      ['periods', 'Dates & release', 'calendar', <Periods />, 'Set an evaluation deadline, then close the period and share results'],
-      ['assign', 'Evaluation tasks', 'list', <Assignments />, 'Who evaluates whom, and what is already done'],
-      ['monitor', 'Response progress', 'chart', <Monitor />, 'See which classes and departments have responded'],
-      ['reports', 'View & print results', 'report', <Reports />, 'Read, print, or share results for a completed term'],
-      ['analytics', 'Patterns in results', 'trend', <Analytics />, 'Compare scores and find areas that may need support'],
-      ['departments', 'Departments & offices', 'list', <Departments />, 'Add, rename, deactivate or move departments and offices'],
-      ['accounts', 'People & sign-in', 'users', <Accounts />, 'Manage accounts and passwords'],
-      ['forms', 'Evaluation tools', 'form', <Tools />, 'See every evaluation tool, and prepare a new version when HRMC approves a change'],
-      ['formulas', 'Scoring & calculation', 'scale', <Formulas />, 'Set evaluator percentages and the final-score method in one place'],
-      ['policy', 'Evaluation rules', 'form', <Policy />, 'Change participation, rating, and release rules'],
-      ['audit', 'Change history', 'lock', <AuditLog />, 'Review a record of important actions and changes'],
+      ['home', 'Overview', 'home', <HROverview key="home" />, 'Your checklist for this term and a quick look at what needs attention'],
+      ['classes', 'Class lists', 'list', <Classes key="classes" />, 'They tell evalU which students evaluate which teacher'],
+      ['periods', 'Dates & release', 'calendar', <Periods key="periods" />, 'Set an evaluation deadline, then close the period and share results'],
+      ['assign', 'Evaluation tasks', 'list', <Assignments key="assign" />, 'Who evaluates whom, and what is already done'],
+      ['monitor', 'Response progress', 'chart', <Monitor key="monitor" />, 'See which classes and departments have responded'],
+      ['reports', 'View & print results', 'report', <Reports key="reports" />, 'Read, print, or share results for a completed term'],
+      ['analytics', 'Patterns in results', 'trend', <Analytics key="analytics" />, 'Compare scores and find areas that may need support'],
+      ['departments', 'Departments & offices', 'list', <Departments key="departments" />, 'Add, rename, deactivate or move departments and offices'],
+      ['accounts', 'People & sign-in', 'users', <Accounts key="accounts" />, 'Manage accounts and passwords'],
+      ['forms', 'Evaluation tools', 'form', <Tools key="forms" />, 'See every evaluation tool, and prepare a new version when HRMC approves a change'],
+      ['formulas', 'Scoring & calculation', 'scale', <Formulas key="formulas" />, 'Set evaluator percentages and the final-score method in one place'],
+      ['policy', 'Evaluation rules', 'form', <Policy key="policy" />, 'Change participation, rating, and release rules'],
+      ['audit', 'Change history', 'lock', <AuditLog key="audit" />, 'Review a record of important actions and changes'],
     );
   } else if (user.role === 'DIR') {
     n.push(
-      ['home', 'Overview', 'home', <VpOverview />, 'A summary of the results released to you'],
-      ['reports', 'Reports', 'report', <Reports />, 'Final scores and results by person, class and subject'],
-      ['analytics', 'Analytics', 'trend', <Analytics />, 'Trends, department comparisons and low-rated items'],
-      ['formulas', 'Formula approvals', 'scale', <Formulas />, 'Formulas HR sent you: what counts now, what would change, and why'],
+      ['home', 'Overview', 'home', <VpOverview key="home" />, 'A summary of the results released to you'],
+      ['reports', 'Reports', 'report', <Reports key="reports" />, 'Final scores and results by person, class and subject'],
+      ['analytics', 'Analytics', 'trend', <Analytics key="analytics" />, 'Trends, department comparisons and low-rated items'],
+      ['formulas', 'Formula approvals', 'scale', <Formulas key="formulas" />, 'Formulas HR sent you: what counts now, what would change, and why'],
     );
   } else {
     // Clinical Instructors are evaluated but don't evaluate anyone
-    if (user.position !== 'ci') n.push(['tasks', 'My evaluations', 'check', <Tasks />, 'The people you are asked to evaluate']);
-    if (['dean', 'chair', 'principal', 'aprincipal'].includes(user.position)) n.push(['monitor', 'Department progress', 'chart', <Monitor deptOnly />, 'How many evaluations are done in your department']);
-    if (user.position === 'dean' || user.position === 'principal') n.push(['dept', 'Department results', 'report', <DeptResults />, 'Your department results, item by item']);
-    if (isTeacher(user) || user.position === 'dean' || user.role === 'NTP' || db.periods.some((p) => p.people?.[user.id])) n.push(['results', 'My results', 'star', <MyResults />, 'Your evaluation results and your classes\' response progress']);
+    if (user.position !== 'ci') n.push(['tasks', 'My evaluations', 'check', <Tasks key="tasks" />, 'The people you are asked to evaluate']);
+    if (['dean', 'chair', 'principal', 'aprincipal'].includes(user.position)) n.push(['monitor', 'Department progress', 'chart', <Monitor key="monitor" deptOnly />, 'How many evaluations are done in your department']);
+    if (user.position === 'dean' || user.position === 'principal') n.push(['dept', 'Department results', 'report', <DeptResults key="dept" />, 'Your department results, item by item']);
+    if (isTeacher(user) || user.position === 'dean' || user.role === 'NTP' || db.periods.some((p) => p.people?.[user.id])) n.push(['results', 'My results', 'star', <MyResults key="results" />, 'Your evaluation results and your classes\' response progress']);
   }
   n.push(
-    ['notifs', 'Notifications', 'bell', <Notifications pages={n.map((x) => x[0])} />, 'Reminders and updates sent to you. Click one to open it'],
-    ['account', 'My account', 'user', <MyAccount />, 'Your details and password'],
+    ['notifs', 'Notifications', 'bell', <Notifications key="notifs" pages={n.map((x) => x[0])} />, 'Reminders and updates sent to you. Click one to open it'],
+    ['account', 'My account', 'user', <MyAccount key="account" />, 'Your details and password'],
   );
   return n;
 }
@@ -177,10 +188,19 @@ function greeting() {
 const INTRO_KEY = 'evalu-intro-seen';
 const firstOpen = () => { try { return !sessionStorage.getItem(INTRO_KEY) && !reduceMotion(); } catch { return false; } };
 
+// QA-25: the open page is kept in the address (for example #/reports), so the browser's Back button and a refresh
+// stay on evalU's pages instead of leaving the app or jumping back to the first page.
+const pageInAddress = () => (window.location.hash.match(/^#\/([a-z]+)$/i) || [])[1] || null;
+
 function Shell() {
   const { db, user, checking, error, clearError, done, clearDone, logout } = useApp();
-  const [tab, setTab] = useState(null);
+  const [tab, setTab] = useState(pageInAddress);
   const [navArgs, setNavArgs] = useState({});
+  useEffect(() => {
+    const back = () => { setTab(pageInAddress()); setNavArgs({}); window.scrollTo(0, 0); };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
   const [menu, setMenu] = useState(false); // phone menu open?
   const [openGroup, setOpenGroup] = useState(null); // null: the group of the page you are on; '' none
   const [intro, setIntro] = useState(firstOpen);
@@ -203,7 +223,10 @@ function Shell() {
   const isHome = key === nav[0][0];
   const unread = db.notifications.filter((n) => n.userId === user.id && !n.read).length;
   const position = POSITIONS[user.role]?.[user.position];
-  const go = (k, args = {}) => { setTab(k); setNavArgs(args); setOpenGroup(null); window.scrollTo(0, 0); };
+  const go = (k, args = {}) => {
+    setTab(k); setNavArgs(args); setOpenGroup(null); window.scrollTo(0, 0);
+    if (pageInAddress() !== k) { try { window.history.pushState(null, '', `#/${k}`); } catch { /* the address just stays */ } }
+  };
   // small numbers on the menu: unread notifications, and formulas waiting for this VP
   const counts = { notifs: unread, formulas: user.role === 'DIR' ? (db.formulas || []).filter((f) => f.status === 'pending').length : 0 };
   const shown = openGroup ?? navSections.find((s) => s.label && s.items.some(([k]) => k === key))?.label;
@@ -255,7 +278,7 @@ function Shell() {
             <p>{isHome ? `${ROLES[user.role]} · ${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}` : subtitle}</p>
           </header>
           {error && <ErrorAlert text={error} onClose={clearError} />}
-          <NavArgsContext.Provider value={navArgs}>{page}</NavArgsContext.Provider>
+          <NavArgsContext.Provider value={navArgs}><Suspense fallback={<div className="page-loading" role="status">Loading…</div>}>{page}</Suspense></NavArgsContext.Provider>
         </main>
         {done && <DoneToast key={done.id} text={done.text} onClose={clearDone} />}
       </div>

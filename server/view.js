@@ -1,7 +1,7 @@
 // What each signed-in user is allowed to see (FR2, NFR5, NFR6).
 // The browser gets a copy of the data with the same shape as before, but with
 // everything the user may not see removed. The pages then work as they did.
-import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor } from '../src/lib/logic.js';
+import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor, formForTask } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
@@ -81,6 +81,16 @@ export function viewFor(db, user) {
   const users = all ? db.users.filter((u) => isHR || u.role !== 'ST' || who.has(u.id)) : db.users.filter((u) => who.has(u.id));
   const studentKeys = isHR ? new Set(db.users.filter((u) => u.role === 'ST').map((u) => u.id)) : null;
   const auto = ({ skip, ...rest }) => ({ ...rest, ...(isHR && skip && { skip: skip.filter((k) => !studentKeys.has(k.split('|')[0])) }) });
+  // QA-13: a student only needs the tools (and their questions) of their own evaluations, not all of UB's tools
+  let instruments = isHR ? db.instruments : db.instruments.filter((i) => !i.status); // drafts and scheduled versions are HR's until they are used
+  let criteria = db.criteria;
+  if (student) {
+    const need = new Set();
+    for (const t of tasks) { const f = formForTask(db, t); if (f) need.add(f.id); if (t.response?.instrumentId) need.add(t.response.instrumentId); }
+    instruments = instruments.filter((i) => need.has(i.id));
+    const asked = new Set(instruments.flatMap((i) => i.items.map((it) => it.criterionId)));
+    criteria = db.criteria.filter((c) => asked.has(c.id));
+  }
 
   return {
     version: db.version,
@@ -91,8 +101,8 @@ export function viewFor(db, user) {
       : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, active: u.active })),
     evaluatorGroups: db.evaluatorGroups || [],
     sections: sections.map((s) => (isHR ? s : { ...s, studentIds: [] })),
-    criteria: db.criteria,
-    instruments: isHR ? db.instruments : db.instruments.filter((i) => !i.status), // drafts and scheduled versions are HR's until they are used
+    criteria,
+    instruments,
     rules: db.rules,
     // who was where in a closed period: HR and the VPs get everyone, the others only the people whose results they receive
     periods: db.periods.map((p) => (p.auto ? { ...p, auto: auto(p.auto) } : p)).map((p) => {

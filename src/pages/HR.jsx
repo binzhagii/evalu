@@ -11,6 +11,8 @@ const classTypesFor = (teacher) => (teacher?.position === 'ci'
   ? [['', 'Clinical area (hospital, community clinic)'], ['skills', CLASS_TYPES.skills]]
   : Object.entries(CLASS_TYPES).filter(([k]) => k !== 'skills'));
 import { QrButton } from './ClassQr';
+import { SignInSlips } from './SignInSlips';
+import { csvCell } from '../lib/csv';
 import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge } from '../ui';
 
 const scopeText = (db, p) => (p.depts?.length ? p.depts.map((d) => deptName(db, d)).join(', ') : 'All departments');
@@ -454,7 +456,7 @@ export function Classes() {
           <label className="file-pick"><input type="file" accept=".csv,.txt,text/csv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) { setCsv(await file.text()); setOut(null); } e.target.value = ''; }} />Choose CSV file…</label>
           <a className="ghost-link" href={'data:text/csv;charset=utf-8,' + encodeURIComponent(SAMPLE_CLASS_LIST)} download="class-list-example.csv">Download an example file</a>
         </div>
-        <textarea rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setOut(null); }} placeholder={SAMPLE_CLASS_LIST} />
+        <textarea rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setOut(null); }} placeholder={SAMPLE_CLASS_LIST} aria-label="Class list (paste the CSV here)" />
         <div className="row">
           {/* step 1: check the file (nothing is saved); step 2: import */}
           <button className="ghost" disabled={busy || !csv.trim() || !listDept} title={listDept ? '' : 'Choose the department first'} onClick={async () => { setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, preview: true }); setBusy(false); setDeptOf({}); setBoth({}); if (r) setOut(r); }}>1. Check file</button>
@@ -475,12 +477,13 @@ export function Classes() {
             {out.newClasses?.length > 0 && <div className="small muted">New classes: {out.newClasses.join('; ')}</div>}
           </div>
         )}
-        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' New students sign in with their UB email and their student ID as the password; new teachers with their UB email and the part before the @.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {out.errorCount} row(s) skipped:<ul>{out.errors.map((e, i) => <li key={i}>{e}</li>)}</ul></>}</div>}
+        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' Each new account has a temporary password (below); people choose their own at the first sign-in.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {out.errorCount} row(s) skipped:<ul>{out.errors.map((e, i) => <li key={i}>{e}</li>)}</ul></>}</div>}
+        {out && !out.preview && <SignInSlips list={out.passwords} />}
       </Card>}
       {tab === 'classes' && <Card title={`Classes of ${term === '__none' ? 'no semester' : termLabel(term)} (${listed.length}${listed.length !== ofTerm.length ? ` of ${ofTerm.length}` : ''})`} actions={<><button disabled={term === '__none'} onClick={() => { setMsg(''); setAdding(true); }}>+ Add a class</button><QrButton sections={listed.filter((x) => !isExemptSection(x) && !x.replaced)} label="QR codes for these classes" /></>}>
         <div className="row">
           <Select value={dept} onChange={setDept}><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
-          <Select value={kind} onChange={setKind}><option value="">Evaluated and not evaluated</option><option value="evaluated">Evaluated only</option><option value="exempt">Not evaluated</option></Select>
+          <Select value={kind} onChange={setKind} aria-label="Show which changes"><option value="">Evaluated and not evaluated</option><option value="evaluated">Evaluated only</option><option value="exempt">Not evaluated</option></Select>
           <input placeholder="Search (optional)" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {listed.length === 0 ? <Empty icon="list" title="No sections match">Change the filters above.</Empty> : <>
@@ -624,8 +627,7 @@ export function AuditLog() {
   };
   // CSV for the records (opens in Excel)
   const exportCsv = () => {
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [['When', 'Who', 'Action', 'Details', 'Hash'], ...list.map((r) => [r.at, r.user_name || 'System', AUDIT_LABEL[r.action] || r.action, r.detail || '', r.hash || ''])].map((x) => x.map(esc).join(','));
+    const lines = [['When', 'Who', 'Action', 'Details', 'Hash'], ...list.map((r) => [r.at, r.user_name || 'System', AUDIT_LABEL[r.action] || r.action, r.detail || '', r.hash || ''])].map((x) => x.map(csvCell).join(','));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
     a.download = `evalU-audit-log-${localDay()}.csv`; a.click();
@@ -654,13 +656,13 @@ export function AuditLog() {
       {check?.ok === false && <div className="note warn"><b>Tampering detected</b> at entry #{check.firstBad.id} ({new Date(check.firstBad.at).toLocaleString()}): {check.firstBad.reason}. {check.checked - 1} entries before it are intact.</div>}
       {check?.error && <div className="note warn">{check.error}</div>}
       <div className="row">
-        <Select value={kind} onChange={setKind}>
+        <Select value={kind} onChange={setKind} aria-label="Show which changes">
           <option value="results">Results: views, changes, releases</option>
           <option value="view">Views only</option>
           <option value="releaseNext">Releases only</option>
           <option value="all">Everything</option>
         </Select>
-        <input placeholder="Search name or detail" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder="Search name or detail" aria-label="Search the change history by name or detail" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {err && <div className="note warn">{err}</div>}
       {!rows ? <p className="muted">Loading…</p> : (

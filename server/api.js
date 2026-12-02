@@ -7,22 +7,25 @@
 //   GET  /api/audit            audit log (HR only): who viewed, changed or released results
 //   POST /api/actions/<name>   make a change      (see server/actions.js)
 //                              e.g. changePassword, createUser, resetPassword
+//   GET  /api/health           is the server and its database working? (for monitoring; no sign-in)
 //
 // Used by the Vite dev server (vite.config.js) and the production server (server/index.js).
-import { getDb, save, addAudit, readAudit, verifyAudit } from './db.js';
+import { getDb, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
 import { ensureSeeded } from './seed.js';
 import { handleAuthRoute, currentUser, sessionHash } from './auth.js';
 import { actions, describeAction } from './actions.js';
 import { runDailyAutomation, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
 import { viewFor } from './view.js';
 import { send, readJson, HttpError } from './http.js';
-
-// Run changes one at a time, so two requests never edit the data at the same moment.
-let queue = Promise.resolve();
-const oneAtATime = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+import { oneAtATime } from './queue.js';
+import { logRequest, logError } from './log.js';
+import { dailyBackup } from './backup.js';
+import { mailNewNotifications } from './mail.js';
 
 // After these, evaluations in open periods follow by themselves (new classes, students, staff; dropped students).
 const FOLLOWED = new Set(['createPeriod', 'setPeriodDeadline', 'reopenPeriod', 'importClassList', 'importStaff', 'createUser', 'updateUser', 'setUserActive', 'createSection', 'updateSection', 'deleteSection', 'setSectionEvaluated', 'setExemptWords', 'moveDepartment', 'updateDepartment', 'updateEvaluatorGroup', 'activateFormula', 'useForm']);
+
+let automationDue = true; // a change was saved since the daily work last ran
 
 async function runAction(name, args, user, req) {
   const action = Object.hasOwn(actions, name) ? actions[name] : null;
@@ -30,17 +33,30 @@ async function runAction(name, args, user, req) {
   if (action.roles && !action.roles.includes(user.role)) throw new HttpError(403, 'You are not allowed to do this.');
   return oneAtATime(async () => {
     if (action.readOnly) return (await action.run(getDb(), args, user)) ?? {};
-    if (action.replacesDb) { const r = (await action.run(args, user)) ?? {}; addAudit(user, name, 'All data reset to the sample dataset'); return r; }
+    if (action.replacesDb) { const r = (await action.run(args, user)) ?? {}; addAudit(user, name, 'All data reset to the sample dataset'); automationDue = true; return r; }
+    const before = getDb();
     // ctx.afterSave: things to do only once the change is saved (e.g. sign a user out)
     const ctx = { sessionHash: sessionHash(req), afterSave: [] };
-    const draft = structuredClone(getDb());          // change a copy...
-    const result = await action.run(draft, args, user, ctx);
-    if (FOLLOWED.has(name) && !args?.preview) {
-      const r = syncOpenPeriods(draft);
-      if (r.added || r.removed) { addAudit(null, 'automaticTasks', `${r.added} evaluation(s) created and ${r.removed} removed by themselves`); if (result && typeof result === 'object') result.evaluations = r; }
+    let draft, result;
+    if (action.fast) {
+      // QA-04: answering, drafts and notifications put changed copies of one task or a few notifications into
+      // shallow copies of those two lists; only those rows are written (no copy or comparison of the whole database)
+      ctx.changed = { tasks: [], notifications: [] };
+      draft = { ...before, tasks: before.tasks.slice(), notifications: before.notifications.slice() };
+      result = await action.run(draft, args, user, ctx);
+      saveChanged(draft, ctx.changed);
+    } else {
+      draft = structuredClone(before);                // change a copy...
+      result = await action.run(draft, args, user, ctx);
+      if (FOLLOWED.has(name) && !args?.preview) {
+        const r = syncOpenPeriods(draft);
+        if (r.added || r.removed) { addAudit(null, 'automaticTasks', `${r.added} evaluation(s) created and ${r.removed} removed by themselves`); if (result && typeof result === 'object') result.evaluations = r; }
+      }
+      save(draft);                                    // ...and save it only if nothing failed
+      automationDue = true;
     }
-    save(draft);                                      // ...and save it only if nothing failed
     for (const f of ctx.afterSave) f();
+    mailNewNotifications(before, draft);
     if (action.audit !== false) addAudit(user, name, describeAction(name, args, draft, result)); // FR20
     return result ?? {};
   });
@@ -49,17 +65,27 @@ async function runAction(name, args, user, req) {
 /** FR10 and what evalU does by itself (see runDailyAutomation): checked when somebody opens evalU and by the timer below. */
 function dailyAutomation() {
   return oneAtATime(() => {
-    const draft = structuredClone(getDb());
+    automationDue = false; lastAutomation = Date.now();
+    const before = getDb();
+    const draft = structuredClone(before);
     const open = new Set(draft.periods.filter((p) => p.status === 'open').map((p) => p.id));
     if (!runDailyAutomation(draft)) return;
     save(draft);
+    mailNewNotifications(before, draft);
     for (const p of draft.periods) if (open.has(p.id) && p.status === 'closed') addAudit(null, 'automaticClose', `${p.name} closed by itself after its deadline (${p.deadline})`);
     addAudit(null, 'automaticReminders', 'Evaluations, reminders, participation alerts and early warnings checked');
   });
 }
-/** The timer: the daily work is done even when nobody opens evalU. Called once by the server. */
+// Opening evalU runs the daily work only when something changed or a minute has passed: at university size it
+// copies the whole database (QA-04), and the timer below runs it anyway every few minutes.
+let lastAutomation = 0;
+const automationOnOpen = () => (automationDue || Date.now() - lastAutomation > 60000 ? dailyAutomation() : null);
+
+/** The timer: the daily work (and the day's backup) is done even when nobody opens evalU. Called once by the server. */
 export function startAutomation(minutes = 5) {
-  setInterval(() => ensureSeeded().then(dailyAutomation).catch((e) => console.error('[evalU] automatic work failed:', e)), minutes * 60000).unref();
+  const tick = () => ensureSeeded().then(dailyAutomation).then(() => dailyBackup()).catch((e) => logError('automatic work', e));
+  setTimeout(tick, 15000).unref();
+  setInterval(tick, minutes * 60000).unref();
 }
 
 /** FR20: log when someone receives results they may see (at most once per person and period every 30 minutes). */
@@ -81,16 +107,25 @@ export async function handleApi(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (!url.pathname.startsWith('/api/')) return false;
   const route = `${req.method} ${url.pathname}`;
+  const started = performance.now();
+  let user = null;
+  res.on('finish', () => logRequest(req, res.statusCode, performance.now() - started, user));
 
   try {
     await ensureSeeded();
+    if (route === 'GET /api/health') {
+      let ok = false;
+      try { ok = !isEmpty(); } catch { /* database not readable */ }
+      send(res, ok ? 200 : 503, { ok, time: new Date().toISOString() });
+      return true;
+    }
     // Changes must be sent as JSON: a plain HTML form on another site can't do that.
     if (req.method === 'POST' && !(req.headers['content-type'] || '').startsWith('application/json')) {
       throw new HttpError(415, 'Requests must be JSON.');
     }
     if (await handleAuthRoute(req, res, route)) return true;
 
-    const user = currentUser(req);
+    user = currentUser(req);
     if (!user) throw new HttpError(401, 'Your session has ended. Please sign in again.');
     // A temporary password must be replaced before anything else can be done.
     if (user.mustChangePassword && route !== 'POST /api/actions/changePassword') {
@@ -98,7 +133,7 @@ export async function handleApi(req, res) {
     }
 
     if (route === 'GET /api/data') {
-      await dailyAutomation();
+      await automationOnOpen();
       logResultViews(getDb(), user);
       send(res, 200, viewFor(getDb(), user));
       return true;
@@ -136,7 +171,7 @@ export async function handleApi(req, res) {
     throw new HttpError(404, 'Not found.');
   } catch (e) {
     if (e instanceof HttpError) send(res, e.status, { error: e.message });
-    else { console.error('[evalU] server error:', e); send(res, 500, { error: 'Server error. Please try again.' }); }
+    else { logError('server', e); send(res, 500, { error: 'Server error. Please try again.' }); }
     return true;
   }
 }

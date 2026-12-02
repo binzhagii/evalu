@@ -59,7 +59,7 @@ It should print `v24` or higher.
    ```
 4. **Open it**: go to **http://localhost:5173** in your browser.
 
-The first time the app starts, it creates the database (`server/data/evalu.db`) and fills it with sample data, so you can try it straight away.
+`npm run dev` runs in **demo mode**: the first time, it creates the database (`server/data/evalu.db`) and fills it with sample data, so you can try it straight away. Every sample account uses the password `demo1234`.
 
 To stop the app, press `Ctrl + C` in the terminal.
 
@@ -72,9 +72,17 @@ npm start
 
 Then open **http://localhost:3000**. To use a different port, set `PORT`, for example `PORT=8080 npm start` (in PowerShell: `$env:PORT=8080; npm start`).
 
+The real server is **not** in demo mode, so nobody can sign in with a password from this README:
+
+- A **new** database starts empty (the UB departments and evaluation tools only) with one HR account. Its username (`hrmc`) and a **one-time password** are printed in the terminal the first time. Sign in with them and choose your own password.
+- A sample account that still uses `demo1234` must choose a new password the moment it signs in.
+- If nobody in HR can sign in any more, run `npm run reset-hr -- <HR username>` on the server; it prints a new temporary password.
+
+To run the built app with the sample data instead, use `npm run start:demo`. To put evalU on a real web address (HTTPS, backups, email, Docker), follow [docs/deployment.md](docs/deployment.md).
+
 ## Signing in
 
-Sign in with your **official UB email** (`…@ubaguio.edu`; students `…@s.ubaguio.edu`). Other email addresses are refused. The username also works. **Every sample account has the password `demo1234`.** On the sign-in screen you can click a role under "Test accounts" to fill in the email.
+Sign in with your **official UB email** (`…@ubaguio.edu`; students `…@s.ubaguio.edu`). Other email addresses are refused. The username also works. **In demo mode every sample account has the password `demo1234`.** On the sign-in screen you can click a role under "Test accounts" to fill in the email.
 
 | Email | Role |
 | --- | --- |
@@ -142,8 +150,8 @@ section code,subject,teacher name,teacher email,student ID,student name,student 
 - Importing a newer list adds the new students and lists the ones who **dropped**, so you can remove them. Students of other departments can be in a class.
 - A new student gets the `student department` of the file. Without it, they get the department of their teacher: after **Check file**, HR can choose another one per section. If their classes later say otherwise, evalU asks HR to confirm (**Needs you** and **Class lists**).
 - evalU suggests the **type of class** (laboratory, clinical) from the subject names.
-- **Students without an account get one automatically.** Their first password is their **student ID**, and they must change it at the first sign-in. Students who already have an account are just added to the class, so the same student in two classes is created once.
-- **Teachers without an account get one too**, as Faculty in the chosen department. Their first password is the part of their email before the @ (for example `jdelacruz`).
+- **Students without an account get one automatically**, with a random **temporary password** (an ID could be guessed by classmates). After the import, click **Print sign-in slips** and hand them out, for example with the class QR codes; each person chooses their own password at the first sign-in. HR can look a temporary password up again under People & sign-in. Students who already have an account are just added to the class, so the same student in two classes is created once.
+- **Teachers without an account get one too**, as Faculty in the chosen department, with a temporary password on a sign-in slip.
 - Rows with a problem (for example a non-UB email, or a student from another department) are listed and skipped.
 - An example file with 1 teacher and 6 students in 2 classes is in [samples/class-list-example.csv](samples/class-list-example.csv). Import it with **School of Information Technology (SIT)** chosen.
 
@@ -312,7 +320,8 @@ If it doesn't load, Windows Firewall may be blocking it: allow Node.js on privat
 | Error about `node:sqlite` | Your Node is too old. Install Node 24 or newer. |
 | "Port 5173 is in use" | The app is already running in another terminal. Close it, or use the address Vite prints. |
 | "Too many failed attempts" when signing in | Wait 15 minutes, or restart the app (the lockout is kept in memory). |
-| Forgot a password | Ask HR to use **Reset password**. With sample data you can also delete `server/data/` to start fresh. |
+| Forgot a password | Ask HR to use **Reset password**. If nobody in HR can sign in, run `npm run reset-hr -- <HR username>` on the server. With sample data you can also delete `server/data/` to start fresh. |
+| "Your ID no longer works as a first password" | Ask HR for your temporary password (People & sign-in → Temp. password). |
 | Want brand-new sample data | Stop the app, delete the `server/data/` folder, and start it again. |
 | Changes to `server/` files don't apply | Stop the app (`Ctrl + C`) and run `npm run dev` again. |
 
@@ -364,9 +373,11 @@ Requirements from Chapter 3, Tables 8 and 9.
 | --- | --- |
 | `npm run dev` | App and backend together, with live reload (the API runs inside the Vite dev server) |
 | `npm run build` | Builds the app into `dist/` |
-| `npm start` | Production server on port 3000 (serves `dist/` and the API) |
+| `npm start` | Production server on port 3000 (serves `dist/` and the API); not in demo mode |
+| `npm run start:demo` | The same server with the sample data (demo mode) |
+| `npm run reset-hr -- <username>` | Gives an HR account a new temporary password (run on the server) |
 | `npm test` | Logic, backend and validation tests (temporary databases) |
-| `npm run test:validation` | 50 validation cases (the panel's scenarios); writes `docs/test-report.md` |
+| `npm run test:validation` | 150 validation cases (the panel's scenarios and the QA audit fixes); writes `docs/test-report.md` |
 | `npm run test:load` | 35 simultaneous users; writes `docs/load-test-report.md` (`npm run test:load -- 100` for another number) |
 | `npm run lint` | Code checks with oxlint |
 
@@ -415,8 +426,10 @@ Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_student
 ### Security
 
 - Passwords are stored only as salted scrypt hashes. Sessions use an `HttpOnly`, `SameSite=Strict` cookie (8 hours; `Secure` when `NODE_ENV=production`), and only a hash of the session token is stored.
-- After 5 failed sign-ins for the same username from the same address, sign-in is blocked for 15 minutes.
+- Failed sign-ins are limited per 15 minutes: 5 for one username from one address, 100 different usernames from one address (high, because a campus may share one internet address), 50 for one username from all addresses. Behind your own proxy set `EVALU_TRUST_PROXY=1` so the limits use the visitor's address.
+- Every reply carries security headers (Content-Security-Policy, X-Frame-Options, nosniff, Referrer-Policy; HSTS with `NODE_ENV=production`).
 - Every action checks the user's role on the server. Students and staff can only answer their own tasks; only HR can manage periods, assignments, forms, weights and accounts.
 - Each role receives only what it may see. Students see only their own tasks; faculty see their own results only after release, without evaluator names or comments; VPs see released periods only, without evaluator names.
 - Dean/Chair comments are encrypted in the database with a key kept on the server (`server/data/secret.key`, or the `EVALU_SECRET` environment variable).
-- `server/data/` (the database and the key) is git-ignored. **Back it up.** Without `secret.key`, encrypted comments can't be read.
+- `server/data/` (the database and the key) is git-ignored. evalU copies the database **every day** (kept 14 days) and **before** the database is upgraded to a new version (last 10 kept), into `server/data/backups` with a copy of `secret.key`. Point `EVALU_BACKUP_DIR` at another disk and copy that folder elsewhere too: without `secret.key`, encrypted comments can't be read. How to restore: [docs/deployment.md](docs/deployment.md#restore-a-backup).
+- The server writes one log file a day to `server/data/logs` (kept 30 days): each request (time, status, user id, duration) and any errors. No passwords, answers or comments.

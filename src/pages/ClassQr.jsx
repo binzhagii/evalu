@@ -74,8 +74,3 @@ export function QrButton({ sections, label = 'QR code', className = 'ghost' }) {
   );
 }
 
-/** After sign-in, the class a student scanned (if any): read once, then forgotten. */
-export const QR_KEY = 'evalu-open-class';
-export function takeScannedClass() {
-  try { const id = sessionStorage.getItem(QR_KEY); sessionStorage.removeItem(QR_KEY); return id; } catch { return null; }
-}

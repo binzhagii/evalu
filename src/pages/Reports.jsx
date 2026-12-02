@@ -346,17 +346,16 @@ const commentWords = (c) => {
 function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, selected }) {
   const pol = policyFor(db, pid);
   const ratingWord = (x, ntp = false) => rw(x, ntp, pol);
-  const SummarySheet = (props) => <Sheet policy={pol} {...props} />;
   const ntpOf = (r) => String(r.type).startsWith('NTP');
   const remark = (r) => (r.status === 'complete' ? 'Complete' : r.status === 'reweighted' ? `Without ${(r.missing || []).map((g) => groupName(db, g)).join(', ') || 'one group'}` : STATUS_TEXT[r.status]);
   let sheet = null;
   if (tab === 'overall') {
-    sheet = <SummarySheet title="Evaluation Summary of Personnel" period={period}
+    sheet = <Sheet policy={pol} title="Evaluation Summary of Personnel" period={period}
       info={[['Personnel evaluated', all.length], ['With a final rating', all.filter(hasFinal).length]]}
       sections={[{ columns: ['Name', 'Type', 'Department', 'Final rating', 'Interpretation', 'Remarks'],
         rows: all.map((r) => [r.target.name.toUpperCase(), TARGET_TYPES[r.type], deptName(db, r.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
   } else if (tab === 'subject') {
-    sheet = <SummarySheet title="Faculty Evaluation Summary per Subject" period={period}
+    sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Subject" period={period}
       sections={[{ columns: ['Subject', 'Sections', 'Counted sections', 'Average rating', 'Interpretation'],
         rows: Object.entries(bySubject).map(([sub, list]) => {
           const v = list.filter((s) => s.valid);
@@ -364,7 +363,7 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
           return [sub, list.length, v.length, twoDp(a), ratingWord(a)];
         }) }]} />;
   } else if (tab === 'section') {
-    sheet = <SummarySheet title="Faculty Evaluation Summary per Section" period={period}
+    sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Section" period={period}
       info={[['Rule', `A class counts when ${ruleWords(policyFor(db, pid))} answered`]]}
       sections={[{ columns: ['Section', 'Subject', 'Faculty', 'Respondents', 'Response rate', 'Result', 'Rating', 'Interpretation'],
         rows: secRows.map((s) => [s.section.code, s.section.subject, userById(db, s.section.facultyId)?.name.toUpperCase(), `${s.responded} of ${s.required}`, pct(s.rate), s.valid ? 'Counted' : 'Excluded', twoDp(s.score), s.valid ? ratingWord(s.score) : '—']) }]} />;
@@ -393,12 +392,12 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
       }
       return { heading: `By the ${groupName(db, g)} · rating the ${kinds} · ${ts.length} respondent${ts.length === 1 ? '' : 's'}`, columns: ['Question', 'Average', 'Answers'], rows, num: false };
     });
-    sheet = <SummarySheet title="Department Evaluation Summary" period={period}
+    sheet = <Sheet policy={pol} title="Department Evaluation Summary" period={period}
       info={[['Department', deptName(db, dept)], ['Personnel evaluated', results.length], ['Total respondents', counted.filter((t) => t.response).length], ['Average final rating', `${twoDp(avg)} ${avg == null ? '' : `(${ratingWord(avg)})`}`]]}
       sections={[{ heading: 'Personnel', columns: ['Name', 'Final rating', 'Interpretation', 'Remarks'], rows: results.map((r) => [r.target.name.toUpperCase(), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }, ...groupSections]} />;
   } else if (tab === 'comments') {
     const rows = db.tasks.filter((t) => t.periodId === pid && t.response?.comment).map((t) => [userById(db, t.targetId)?.name.toUpperCase(), groupName(db, t.group), commentWords(t.response.comment)]);
-    sheet = <SummarySheet title="Evaluation Comments (Verbatim)" period={period} showKey={false}
+    sheet = <Sheet policy={pol} title="Evaluation Comments (Verbatim)" period={period} showKey={false}
       info={[['Note', 'Comments are printed word for word, without the names of the evaluators']]}
       sections={[{ columns: ['Evaluated', 'From', 'Comment'], rows }]} />;
   } else if (tab === 'individual' && selected) {

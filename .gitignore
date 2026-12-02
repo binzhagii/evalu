@@ -26,3 +26,7 @@ dist-ssr
 # evalU backend data (hashed passwords)
 server/data/
 Thumbs.db
+
+# deployment: settings with passwords, and database backups (never in git)
+.env
+backups/

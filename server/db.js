@@ -270,33 +270,62 @@ export function getDb() {
   return current;
 }
 
+function upsertRow(t, json) {
+  const row = JSON.parse(json);
+  const cols = Object.keys(row);
+  const upd = cols.filter((c) => !t.key.includes(c));
+  sql.prepare(`INSERT INTO ${t.name} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})
+    ON CONFLICT (${t.key.join(',')}) DO ${upd.length ? `UPDATE SET ${upd.map((c) => `${c}=excluded.${c}`).join(',')}` : 'NOTHING'}`)
+    .run(...cols.map((c) => row[c]));
+}
+function deleteRow(t, k) {
+  sql.prepare(`DELETE FROM ${t.name} WHERE ${t.key.map((c) => `${c}=?`).join(' AND ')}`).run(...k.split('\u0000'));
+}
+
 /** Write a changed copy of the db: only rows that differ are inserted, updated or deleted. */
 export function save(next) {
   const after = snapshot(next);
   inTransaction(() => {
     for (const t of TABLES) {                     // inserts/updates, parents first
       const before = saved.get(t.name);
-      const rows = after.get(t.name);
-      for (const [k, json] of rows) {
-        if (before.get(k) === json) continue;
-        const row = JSON.parse(json);
-        const cols = Object.keys(row);
-        const upd = cols.filter((c) => !t.key.includes(c));
-        sql.prepare(`INSERT INTO ${t.name} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})
-          ON CONFLICT (${t.key.join(',')}) DO ${upd.length ? `UPDATE SET ${upd.map((c) => `${c}=excluded.${c}`).join(',')}` : 'NOTHING'}`)
-          .run(...cols.map((c) => row[c]));
-      }
+      for (const [k, json] of after.get(t.name)) if (before.get(k) !== json) upsertRow(t, json);
     }
     for (const t of [...TABLES].reverse()) {      // deletes, children first
       const rows = after.get(t.name);
-      for (const k of saved.get(t.name).keys()) {
-        if (rows.has(k)) continue;
-        const parts = k.split('\u0000');
-        sql.prepare(`DELETE FROM ${t.name} WHERE ${t.key.map((c) => `${c}=?`).join(' AND ')}`).run(...parts);
-      }
+      for (const k of saved.get(t.name).keys()) if (!rows.has(k)) deleteRow(t, k);
     }
   });
   current = next; saved = after;
+}
+
+const TABLE = Object.fromEntries(TABLES.map((t, i) => [t.name, { ...t, order: i }]));
+const PARTS = { tasks: ['tasks', 'responses', 'answers'], notifications: ['notifications'] };
+
+/**
+ * The busy paths (answering, drafts, reading notifications) change one task or a few notifications. Comparing the
+ * whole database for that took about a second at university size, so these write only the rows of what changed.
+ * `next` is the new data (its other lists are shared, unchanged, with the current data);
+ * `changed` = { tasks: [{ before, after }], notifications: [{ before, after }] }, with copies, never edited originals.
+ */
+export function saveChanged(next, changed) {
+  const writes = []; // [table, key, json | null]
+  for (const [kind, pairs] of Object.entries(changed)) {
+    for (const { before, after } of pairs || []) {
+      for (const name of PARTS[kind]) {
+        const t = TABLE[name];
+        const old = t.rows({ [kind]: before ? [before] : [] }).map((r) => keyOf(t, r));
+        const now = new Map(t.rows({ [kind]: after ? [after] : [] }).map((r) => [keyOf(t, r), JSON.stringify(r)]));
+        for (const [k, json] of now) if (saved.get(name).get(k) !== json) writes.push([t, k, json]);
+        for (const k of old) if (!now.has(k)) writes.push([t, k, null]);
+      }
+    }
+  }
+  inTransaction(() => {
+    for (const [t, , json] of writes.filter((w) => w[2] !== null).sort((a, b) => a[0].order - b[0].order)) upsertRow(t, json);
+    for (const [t, k] of writes.filter((w) => w[2] === null).sort((a, b) => b[0].order - a[0].order)) deleteRow(t, k);
+  });
+  for (const [t, k, json] of writes) { if (json === null) saved.get(t.name).delete(k); else saved.get(t.name).set(k, json); }
+  current = next;
 }
 
 /** Replace everything (first run, or HR "Reset simulated data"). Every db.users entry needs a passwordHash. */

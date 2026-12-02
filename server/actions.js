@@ -1,7 +1,6 @@
 // Every change the app can make. Each action says who may run it and checks its input.
 // run(db, args, user) receives a COPY of the data; the API saves it only if run() succeeds.
 // FR numbers refer to Table 8 of the manuscript.
-import { randomInt } from 'node:crypto';
 import {
   GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, needsDept, uid, userById, periodById, targetType, defaultEvaluatorGroups, groupName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
@@ -14,6 +13,7 @@ import { encryptText, decryptText, hashPassword, verifyPassword } from './secret
 import { deleteUserSessions, addAudit } from './db.js';
 import { seedDatabase } from './seed.js';
 import { installUbForms, UB_FORM_MARK } from '../src/lib/ubInstall.js';
+import { tempPassword, passwordProblem } from './passwords.js';
 import { importClasses, importStaffList } from './imports.js';
 
 const HR = ['HR'];
@@ -110,17 +110,18 @@ function enroll(db, user, sectionIds) {
     if (!want.has(s.id) && has) s.studentIds = s.studentIds.filter((x) => x !== user.id);
   }
 }
-/** A readable temporary password (no 0/O or 1/l/I to mix up). */
-function tempPassword() {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  return Array.from({ length: 10 }, () => abc[randomInt(abc.length)]).join('');
-}
+/** The password rules (server/passwords.js): long enough, a letter and a number, not easy to guess (QA-09). */
 function checkNewPassword(pw, u) {
-  if (typeof pw !== 'string' || pw.length < 8) fail('Your new password must be at least 8 characters.');
-  if (pw.length > 200) fail('Your new password is too long.');
-  if (pw.toLowerCase().includes(u.username.toLowerCase())) fail('Your new password must not contain your username.');
-  if (!/[a-zA-Z]/.test(pw) || !/[0-9]/.test(pw)) fail('Use at least one letter and one number.');
+  const problem = passwordProblem(pw, u);
+  if (problem) fail(problem);
   return pw;
+}
+/** The busy actions put a changed COPY in place of a task or notification and never edit the shared object, so the
+ *  API can save just that row (see saveChanged in server/db.js). `ctx.changed` collects what changed. */
+function replaceIn(list, before, after, ctx, kind) {
+  list[list.indexOf(before)] = after;
+  ctx?.changed?.[kind]?.push({ before, after });
+  return after;
 }
 const account = (db, id) => find(db.users, id, 'Account');
 /** Who belongs to a group HR made: everyone with these positions, and these people. At least one. */
@@ -245,6 +246,7 @@ function planFields({ areas, actions, reviewBy }) {
 
 /** Keep only the parts of a formula the engine understands (never code, never extra fields). */
 function cleanFormula(c = {}, groups = Object.keys(GROUPS)) { // (the participation rule is in the policy, not in formulas)
+  if (c === null || typeof c !== 'object' || Array.isArray(c)) fail('The formula settings are missing. Reload the page and try again.'); // QA-12
   const pick = (v, list, def) => (typeof v === 'string' && Object.hasOwn(list, v) ? v : def);
   const method = pick(c.method, METHODS, '');
   const methodVersion = c.methodVersion == null ? 1 : Number(c.methodVersion);
@@ -300,43 +302,44 @@ function notifyRelease(db, p, stage) {
 
 export const actions = {
   /* ---------- everyone: evaluations & notifications ---------- */
+  // fast: these four change only one task or a few notifications, by putting changed copies in place (replaceIn)
   saveDraft: {
-    roles: ANYONE, audit: false,
-    run(db, { taskId, answers, comment }, user) {
+    roles: ANYONE, audit: false, fast: true,
+    run(db, { taskId, answers, comment }, user, ctx) {
       const { t, ins } = myOpenTask(db, taskId, user);
-      t.draft = { answers: cleanAnswers(answers, ins), comment: cleanComment(comment) };
+      replaceIn(db.tasks, t, { ...t, draft: { answers: cleanAnswers(answers, ins), comment: cleanComment(comment) } }, ctx, 'tasks');
     },
   },
   submitEvaluation: {
-    roles: ANYONE,
-    run(db, { taskId, answers, comment }, user) {
+    roles: ANYONE, fast: true,
+    run(db, { taskId, answers, comment }, user, ctx) {
       const { t, ins } = myOpenTask(db, taskId, user);
       const clean = cleanAnswers(answers, ins);
       const missing = ins.items.filter((it) => clean[it.criterionId] == null).map((it) => it.criterionId);
       if (missing.length) fail(missing.length === 1 ? '1 question is not answered yet.' : `${missing.length} questions are not answered yet.`);
       const c = cleanComment(comment);
-      t.response = {
+      const response = {
         answers: clean,
         weights: effectiveWeights(ins), // fixed at submission (category and item weights)
         instrumentId: ins.id,           // the form version answered
         comment: c ? encryptText(c) : null,
         submittedAt: new Date().toISOString(),
       };
-      t.draft = null;
+      replaceIn(db.tasks, t, { ...t, response, draft: null }, ctx, 'tasks');
     },
   },
   /** Opening one notification marks only that one as read. */
   markNotificationRead: {
-    roles: ANYONE, audit: false,
-    run(db, { id }, user) {
+    roles: ANYONE, audit: false, fast: true,
+    run(db, { id }, user, ctx) {
       const n = db.notifications.find((x) => x.id === id && x.userId === user.id) || fail('Notification not found.', 404);
-      n.read = true;
+      if (!n.read) replaceIn(db.notifications, n, { ...n, read: true }, ctx, 'notifications');
     },
   },
   markNotificationsRead: {
-    roles: ANYONE, audit: false,
-    run(db, _args, user) {
-      for (const n of db.notifications) if (n.userId === user.id) n.read = true;
+    roles: ANYONE, audit: false, fast: true,
+    run(db, _args, user, ctx) {
+      for (const n of db.notifications.filter((x) => x.userId === user.id && !x.read)) replaceIn(db.notifications, n, { ...n, read: true }, ctx, 'notifications');
     },
   },
   /** FR20: the pages report when someone opens a result, so it can be logged. Changes nothing. */
@@ -638,8 +641,8 @@ export const actions = {
    *   section code, subject, teacher name, teacher email, student ID, student name, student UB email  (creates missing teachers and students)
    *   section code, subject, teacher email, student ID, student name, student UB email   (creates missing students)
    *   section code, subject, teacher email, student email or username                     (students must already exist)
-   * New sections and new student accounts are created; students are enrolled. A new student's first
-   * password is their student ID, and they must change it at the first sign-in. Problem rows are listed, not saved.
+   * New sections and new student accounts are created; students are enrolled. A new account gets a random
+   * temporary password (listed once for HR) and must change it at the first sign-in. Problem rows are listed, not saved.
    */
   importClassList: {
     roles: HR,
@@ -661,12 +664,20 @@ export const actions = {
         warnings: r.warnings.slice(0, 50), errors: r.errors.slice(0, 50), errorCount: r.errors.length, corrected: r.corrected, guessed: r.guessed.slice(0, 500), guessedCount: r.guessedCount,
         teacherChanges: r.teacherChanges, replaced: r.teacherChanges.filter((x) => x.replaced).length, removedOld: r.teacherChanges.reduce((n, x) => n + (x.removed || 0), 0), notEvaluated: r.notEvaluated.slice(0, 50).map((s) => `${s.code} · ${s.subject}`), notEvaluatedCount: r.notEvaluated.length };
       if (preview) return { ...out, preview: true, newClasses: db.sections.filter((x) => !db0.sections.some((y) => y.id === x.id)).map((x) => `${x.code} · ${x.subject} (${x.studentIds.length} students)`).slice(0, 50) };
-      // first password = the student ID / the teacher's username (they must change it at the first sign-in)
+      // QA-23: every new account gets a random temporary password (an ID can be guessed by classmates).
+      // They are listed once for HR to hand out (for example printed per class); HR can look one up again under
+      // People & sign-in. The person must choose their own password at the first sign-in.
       const all = [...r.freshTeachers, ...r.fresh];
+      const passwords = [];
       for (let i = 0; i < all.length; i += 16) {
-        await Promise.all(all.slice(i, i + 16).map(async (u) => { u.passwordHash = await hashPassword(u.username); u.tempPassword = encryptText(u.username); }));
+        await Promise.all(all.slice(i, i + 16).map(async (u) => {
+          const pw = tempPassword();
+          u.passwordHash = await hashPassword(pw); u.tempPassword = encryptText(pw);
+          const classes = db.sections.filter((s) => (s.term || null) === t && (s.studentIds.includes(u.id) || s.facultyId === u.id)).map((s) => `${s.code} · ${s.subject}`);
+          passwords.push({ name: u.name, username: u.username, email: u.email, role: u.role, tempPassword: pw, classes });
+        }));
       }
-      return out;
+      return { ...out, passwords };
     },
   },
   /** The department of students whose department was taken from their teacher (no department in the class list). */

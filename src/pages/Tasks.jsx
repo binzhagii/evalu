@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { takeScannedClass } from './ClassQr';
+import { takeScannedClass } from '../lib/scan';
 import { useApp } from '../lib/store';
 import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, MAX_RATING, targetType, hasPlanBoxes, commentParts, packComment, groupName, policyFor, notStarted, hasRule, ruleWords, neededResponses } from '../lib/logic';
 import { Card, Badge, Avatar, Stat, Stats, Meter, Empty, Icon, dueText, pct } from '../ui';
@@ -206,7 +206,7 @@ function EvalForm({ taskId, onClose, onDone }) {
             <textarea rows={3} value={plan} maxLength={MAX_COMMENT} onChange={(e) => setPlan(e.target.value)} placeholder="e.g. Will attend trainings and seminars in the discipline…" /><CharCount text={plan} /></label>
           <label className="field-block"><b>Areas to be improved by the employee</b>
             <textarea rows={3} value={improve} maxLength={MAX_COMMENT} onChange={(e) => setImprove(e.target.value)} placeholder="e.g. Submit requirements on time…" /><CharCount text={improve} /></label>
-        </> : <><textarea rows={4} value={comment} maxLength={MAX_COMMENT} onChange={(e) => setComment(e.target.value)} placeholder="Write any comments about this person's performance…" /><CharCount text={comment} /></>}
+        </> : <><textarea rows={4} value={comment} maxLength={MAX_COMMENT} onChange={(e) => setComment(e.target.value)} placeholder="Write any comments about this person's performance…" aria-label="Comments (optional)" /><CharCount text={comment} /></>}
       </Card>
 
       <div className="action-bar">

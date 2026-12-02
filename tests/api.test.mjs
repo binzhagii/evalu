@@ -8,6 +8,8 @@ import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-api-'));
 process.env.EVALU_DATA_DIR = dir;
+process.env.EVALU_DEMO = '1'; // the tests use the sample data (demo mode)
+process.env.EVALU_NO_LOG = '1';
 const { handleApi } = await import('../server/api.js');
 const { sql } = await import('../server/db.js');
 const { instrumentFor, targetType } = await import('../src/lib/logic.js');
@@ -242,7 +244,11 @@ try {
   assert.equal(full.data.result.created, 2); assert.equal(full.data.result.enrolled, 4); assert.equal(full.data.result.errorCount, 1);
   assert.equal(sql.prepare("SELECT count(*) n FROM users WHERE username='20269001'").get().n, 1, 'no duplicate account');
   assert.equal(sql.prepare("SELECT dept, must_change_password m FROM users WHERE username='20269002'").get().m, 1, 'must change the first password');
-  assert.equal((await call('/api/auth/login', { body: { username: '20269002@s.ubaguio.edu', password: '20269002' } })).status, 200, 'first password is the student ID');
+  // QA-23: the first password is a random temporary one, listed once for HR; the student ID does not work
+  const pw2 = full.data.result.passwords.find((x) => x.username === '20269002');
+  assert.ok(pw2 && pw2.tempPassword.length === 10 && pw2.classes.length === 1, 'temporary password listed with the class');
+  assert.equal((await call('/api/auth/login', { body: { username: '20269002@s.ubaguio.edu', password: '20269002' } })).status, 401, 'the student ID is not a password');
+  assert.equal((await call('/api/auth/login', { body: { username: '20269002@s.ubaguio.edu', password: pw2.tempPassword } })).status, 200, 'the temporary password works');
   assert.equal(sql.prepare("SELECT count(*) n FROM users WHERE email='cara@gmail.com'").get().n, 0, 'non-UB email refused');
   // 7 columns: a teacher who doesn't exist yet is created in the chosen department (SIT here = id A)
   const t7 = 'section code,subject,teacher name,teacher email,student ID,student name,student UB email\nSIT-900,Networks,Juan Dela Cruz,jdelacruz@ubaguio.edu,20269101,Gia Cruz,20269101@s.ubaguio.edu\nSIT-900,Networks,Juan Dela Cruz,jdelacruz@ubaguio.edu,20269102,Hal Diaz,20269102@s.ubaguio.edu';
@@ -252,7 +258,9 @@ try {
   const jt = sql.prepare("SELECT role, position, dept, must_change_password m FROM users WHERE username='jdelacruz'").get();
   assert.deepEqual([jt.role, jt.position, jt.dept, jt.m], ['TP', 'faculty', 'A', 1], 'new teacher is SIT faculty and must change the password');
   assert.equal(sql.prepare("SELECT dept FROM users WHERE username='20269101'").get().dept, 'A', 'students in the same department');
-  assert.equal((await call('/api/auth/login', { body: { username: 'jdelacruz@ubaguio.edu', password: 'jdelacruz' } })).status, 200, 'teacher first password');
+  const tpw = imp7.data.result.passwords.find((x) => x.username === 'jdelacruz');
+  assert.equal((await call('/api/auth/login', { body: { username: 'jdelacruz@ubaguio.edu', password: 'jdelacruz' } })).status, 401, 'the username is not the teacher\'s password');
+  assert.equal((await call('/api/auth/login', { body: { username: 'jdelacruz@ubaguio.edu', password: tpw.tempPassword } })).status, 200, 'teacher temporary password');
 
   /* ---------- FR8: a period for one department ---------- */
   const pB = (await act(hr, 'createPeriod', { name: 'Dept B only', deadline: '2030-04-01', depts: ['B'] })).data.result.id;

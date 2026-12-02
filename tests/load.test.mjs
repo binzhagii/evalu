@@ -11,6 +11,8 @@ import path from 'node:path';
 const USERS = Number(process.argv[2]) || 35;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-load-'));
 process.env.EVALU_DATA_DIR = dir;
+process.env.EVALU_DEMO = '1'; // the tests use the sample data (demo mode)
+process.env.EVALU_NO_LOG = '1';
 const { handleApi } = await import('../server/api.js');
 const { sql } = await import('../server/db.js');
 const L = await import('../src/lib/logic.js');

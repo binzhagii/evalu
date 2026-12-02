@@ -6,10 +6,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-validation-'));
 process.env.EVALU_DATA_DIR = dir;
+process.env.EVALU_DEMO = '1'; // the tests use the sample data (demo mode)
+process.env.EVALU_NO_LOG = '1';
 const L = await import('../src/lib/logic.js');
 const { handleApi } = await import('../server/api.js');
 const { sql } = await import('../server/db.js');
@@ -1040,6 +1043,144 @@ try {
     const snap = JSON.stringify(x.db.sections); upgradeData(x.db);
     return { words: words.includes('Zzz tour'), choice: !!row.evaluated, replaced: JSON.parse(row.replaced).by, upgrade: is, twice: JSON.stringify(x.db.sections) !== snap };
   });
+
+  /* ---------------- Part L: the fixes from the QA audit of 1 Dec 2026 (QA-xx = the audit's issue number) ---------------- */
+  const mod = (p) => JSON.stringify(new URL(`../${p}`, import.meta.url).href);
+  /**
+   * Runs `body` in a separate Node process with its own database: the real server (not demo mode) unless env says
+   * otherwise. `call(path, { body, cookie, headers })` talks to its API. Returns what `body` returns, and the log.
+   */
+  const realServer = async (body, env = {}, dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-real-'))) => {
+    const code = `
+      const { handleApi } = await import(${mod('server/api.js')});
+      const { sql } = await import(${mod('server/db.js')});
+      const { decryptText, hashPassword } = await import(${mod('server/secrets.js')});
+      const http = await import('node:http');
+      const server = http.createServer(async (req, res) => { if (!(await handleApi(req, res))) { res.writeHead(404); res.end(); } });
+      await new Promise((r) => server.listen(0, r));
+      const base = 'http://localhost:' + server.address().port;
+      const call = async (p, { body, cookie, headers } = {}) => { const res = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { ...(body && { 'Content-Type': 'application/json' }), ...(cookie && { Cookie: cookie }), ...headers }, body: body && JSON.stringify(body) }); return { status: res.status, data: await res.json().catch(() => ({})), cookie: (res.headers.get('set-cookie') || '').split(';')[0] }; };
+      await call('/api/auth/me');
+      const out = await (async () => { ${body} })();
+      server.close();
+      console.log('\\n' + JSON.stringify(out));
+      process.exit(0);`;
+    // run without blocking: this process's own test server keeps answering meanwhile
+    const { stdout: log } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, EVALU_DATA_DIR: dataDir, EVALU_NO_LOG: '1', EVALU_DEMO: '0', EVALU_TRUST_PROXY: '0', EVALU_SMTP_URL: '', ...env }, encoding: 'utf8', maxBuffer: 1 << 24 });
+    return { ...JSON.parse(log.trim().split('\n').pop()), dataDir, log };
+  };
+  const strip = ({ dataDir, log, ...rest }) => rest; // eslint-disable-line no-unused-vars
+
+  await tc('TC-137', 'QA-01 Server stays up', 'A page address with a broken %-code; the same server afterwards; ../ paths; headers and caching of the app files', { bad: 400, after: 200, traversal: 'no file', asset: 'public, max-age=31536000, immutable', page: 'no-cache', gzip: 'gzip', frame: 'DENY', csp: true }, async () => {
+    const { staticFiles } = await import('../server/static.js');
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-dist-')); fs.mkdirSync(path.join(dist, 'assets'));
+    fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><div id="root"></div>'); fs.writeFileSync(path.join(dist, 'assets', 'app-1234.js'), 'console.log(1);'.repeat(200));
+    const serve = staticFiles(dist);
+    const s = http.createServer((req, res) => { try { serve(req, res); } catch (e) { res.writeHead(599); res.end(String(e)); } });
+    await new Promise((r) => s.listen(0, r));
+    const at = `http://localhost:${s.address().port}`;
+    const raw = (p) => new Promise((resolve) => { http.get({ host: 'localhost', port: s.address().port, path: p }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, text: d })); }).on('error', (e) => resolve({ status: 0, text: e.code })); });
+    const bad = await raw('/%E0%A4%A'), after = await fetch(at + '/');
+    const trav = await raw('/..%2f..%2fpackage.json'), asset = await fetch(at + '/assets/app-1234.js'), page = await fetch(at + '/reports');
+    s.close();
+    return { bad: bad.status, after: after.status, traversal: trav.text.includes('"name"') ? 'LEAKED' : 'no file', asset: asset.headers.get('cache-control'), page: page.headers.get('cache-control'), gzip: asset.headers.get('content-encoding'), frame: page.headers.get('x-frame-options'), csp: /frame-ancestors 'none'/.test(page.headers.get('content-security-policy') || '') };
+  });
+  await tc('TC-138', 'QA-02 No known password', 'The real server starts with an empty database: who can sign in', { accounts: 1, username: 'hrmc', role: 'HR', mustChange: true, sample: 401, first: 200, firstMustChange: true, printed: true }, async () => {
+    const r = await realServer(`
+      const u = sql.prepare('SELECT username, role, must_change_password m, temp_password t FROM users').all();
+      const pw = decryptText(JSON.parse(u[0].t));
+      const first = await call('/api/auth/login', { body: { username: 'hrmc', password: pw } });
+      return { accounts: u.length, username: u[0].username, role: u[0].role, mustChange: !!u[0].m, pw, sample: (await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } })).status, first: first.status, firstMustChange: first.data.user?.mustChangePassword };`);
+    const { pw, ...rest } = strip(r);
+    return { ...rest, printed: r.log.includes(`temporary password ${pw}`) };
+  });
+  await tc('TC-139', 'QA-02 Sample accounts on the real server', 'A database made with the sample data, then opened by the real server: hr / demo1234; the data before and after a new password', { login: 200, mustChange: true, data: 403, change: 200, after: 200 }, async () => {
+    const seeded = await realServer('return {};', { EVALU_DEMO: '1' });
+    return strip(await realServer(`
+      const s = await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } });
+      const data = (await call('/api/data', { cookie: s.cookie })).status;
+      const change = (await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie })).status;
+      return { login: s.status, mustChange: s.data.user?.mustChangePassword, data, change, after: (await call('/api/data', { cookie: s.cookie })).status };`, {}, seeded.dataDir));
+  });
+  await tc('TC-140', 'QA-23 First passwords', 'An account from an earlier import still has its username as password: the real server refuses it and makes a temporary password HR can show', { old: 403, said: true, newTemp: 10, temp: 200 }, async () => {
+    const seeded = await realServer(`sql.prepare("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE username = 'st_a10'").run(await hashPassword('st_a10')); return {};`, { EVALU_DEMO: '1' });
+    return strip(await realServer(`
+      const a = await call('/api/auth/login', { body: { username: 'st_a10', password: 'st_a10' } });
+      const pw = decryptText(JSON.parse(sql.prepare("SELECT temp_password t FROM users WHERE username = 'st_a10'").get().t));
+      return { old: a.status, said: /no longer works/.test(a.data.error || ''), newTemp: pw.length, temp: (await call('/api/auth/login', { body: { username: 'st_a10', password: pw } })).status };`, {}, seeded.dataDir));
+  });
+  await tc('TC-141', 'QA-23 First passwords', 'A class list creates 2 students and 1 teacher: their passwords; signing in with the ID or username; with the temporary password', { listed: 3, withClasses: true, id: 401, username: 401, temp: [200, 200] }, async () => {
+    const c = await login('hr');
+    const csv = 'section code,subject,teacher name,teacher email,student ID,student name,student UB email\nQA-1,Ethics,Lea Ramos,lramos@ubaguio.edu,20319001,Ian Uy,20319001@s.ubaguio.edu\nQA-1,Ethics,Lea Ramos,lramos@ubaguio.edu,20319002,Joy Tan,20319002@s.ubaguio.edu';
+    const r = (await act(c, 'importClassList', { csv, dept: 'A' })).data.result;
+    const pw = (u) => r.passwords.find((x) => x.username === u)?.tempPassword;
+    const st = (u, p) => call('/api/auth/login', { body: { username: u, password: p } }).then((x) => x.status);
+    return { listed: r.passwords.length, withClasses: r.passwords.every((x) => x.classes.length === 1), id: await st('20319001', '20319001'), username: await st('lramos', 'lramos'), temp: [await st('20319001', pw('20319001')), await st('lramos', pw('lramos'))] };
+  });
+  await tc('TC-142', 'Start from scratch (kept as built)', 'HR starts from scratch on the real server as before (two confirmations on the page, no password): only HR accounts stay; the UB tools stay', { ok: 200, onlyHr: true, tools: true }, async () => strip(await realServer(`
+    const s = await call('/api/auth/login', { body: { username: 'hrmc', password: decryptText(JSON.parse(sql.prepare("SELECT temp_password t FROM users WHERE username = 'hrmc'").get().t)) } });
+    await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie });
+    const ok = (await call('/api/actions/startFromScratch', { body: {}, cookie: s.cookie })).status;
+    return { ok, onlyHr: sql.prepare("SELECT count(*) n FROM users WHERE role <> 'HR'").get().n === 0, tools: sql.prepare('SELECT count(*) n FROM instruments').get().n > 0 };`)));
+  await tc('TC-143', 'QA-05 Backups', 'The day\'s backup twice; the key beside it; the copy holds the same accounts', { first: true, again: null, key: true, sameAccounts: true }, async () => strip(await realServer(`
+    const { dailyBackup } = await import(${mod('server/backup.js')});
+    const fs = await import('node:fs'); const path = await import('node:path'); const { DatabaseSync } = await import('node:sqlite');
+    const a = dailyBackup(), b = dailyBackup();
+    const copy = new DatabaseSync(a, { readOnly: true }); const n = copy.prepare('SELECT count(*) n FROM users').get().n; copy.close();
+    return { first: !!a, again: b, key: fs.existsSync(path.join(path.dirname(a), 'secret.key')), sameAccounts: n === sql.prepare('SELECT count(*) n FROM users').get().n };`, { EVALU_DEMO: '1' })));
+  await tc('TC-144', 'QA-08 Sign-in limits', 'Behind the proxy: one guess each on 101 usernames from one address; then another address; 51 guesses on one username from 51 addresses', { spray: 429, otherAddress: 401, oneUserManyAddresses: 429 }, async () => strip(await realServer(`
+    const tryAs = (u, ip) => call('/api/auth/login', { body: { username: u, password: 'Wrong-pass9' }, headers: { 'X-Forwarded-For': ip } }).then((x) => x.status);
+    let spray = 0; for (let i = 0; i < 101; i++) spray = await tryAs('guess' + i, '10.0.0.1');
+    const otherAddress = await tryAs('guess0', '10.0.0.2');
+    let many = 0; for (let i = 0; i < 51; i++) many = await tryAs('hrmc', '10.1.0.' + i);
+    return { spray, otherAddress, oneUserManyAddresses: many };`, { EVALU_TRUST_PROXY: '1' })));
+  await tc('TC-145', 'Password rule (kept as built)', 'short1 (too short), onlyletters (no number), 12345678 (no letter), st_a01abc9 (has the username); then password1 and Kalinga-River9', [false, false, false, false, true, true], async () => {
+    const { passwordProblem } = await import('../server/passwords.js');
+    return ['short1', 'onlyletters', '12345678', 'st_a01abc9', 'password1', 'Kalinga-River9'].map((p) => !passwordProblem(p, { username: 'st_a01' }));
+  });
+  await tc('TC-146', 'QA-04 Fast saves', 'A student saves a draft, submits, and reads all notifications: what the database holds afterwards', { draft: true, submitted: true, answers: true, draftCleared: true, notesRead: true, otherRowsKept: true }, async () => strip(await realServer(`
+    const L = await import(${mod('src/lib/logic.js')});
+    const count = () => ['users', 'tasks', 'responses', 'answers', 'notifications'].map((t) => sql.prepare('SELECT count(*) n FROM ' + t).get().n);
+    const s = await call('/api/auth/login', { body: { username: 'st_a09', password: 'demo1234' } });
+    const view = (await call('/api/data', { cookie: s.cookie })).data;
+    const open = new Set(view.periods.filter((p) => p.status === 'open').map((p) => p.id));
+    const t = view.tasks.find((x) => x.evaluatorId === 'st_a09' && !x.response && open.has(x.periodId));
+    const form = L.formForTask(view, t);
+    const answers = Object.fromEntries(form.items.map((it) => [it.criterionId, 3]));
+    const before = count();
+    await call('/api/actions/saveDraft', { body: { taskId: t.id, answers, comment: 'draft' }, cookie: s.cookie });
+    const draft = !!sql.prepare('SELECT draft FROM tasks WHERE id = ?').get(t.id).draft;
+    const sub = await call('/api/actions/submitEvaluation', { body: { taskId: t.id, answers, comment: 'QA fast save' }, cookie: s.cookie });
+    await call('/api/actions/markNotificationsRead', { body: {}, cookie: s.cookie });
+    const after = count();
+    return { draft, submitted: sub.status === 200 && !!sql.prepare('SELECT 1 FROM responses WHERE task_id = ?').get(t.id), answers: sql.prepare('SELECT count(*) n FROM answers WHERE task_id = ?').get(t.id).n === form.items.length,
+      draftCleared: !sql.prepare('SELECT draft FROM tasks WHERE id = ?').get(t.id).draft, notesRead: sql.prepare('SELECT count(*) n FROM notifications WHERE user_id = ? AND read = 0').get('st_a09').n === 0,
+      otherRowsKept: after[0] === before[0] && after[1] === before[1] && after[2] === before[2] + 1 && after[3] === before[3] + form.items.length && after[4] === before[4] };`, { EVALU_DEMO: '1' })));
+  await tc('TC-147', 'QA-13 Smaller student data', 'A student receives only the tools of their own evaluations, and each evaluation still opens with the same tool', { fewer: true, sameTools: true }, async () => {
+    const { getDb } = await import('../server/db.js');
+    const st = sql.prepare("SELECT evaluator_id e FROM tasks t JOIN users u ON u.id = t.evaluator_id WHERE u.role = 'ST' LIMIT 1").get().e;
+    const view = (await call('/api/data', { cookie: await login(st) })).data, full = getDb();
+    const mine = view.tasks.filter((x) => x.evaluatorId === st);
+    return { fewer: view.instruments.length < full.instruments.length, sameTools: mine.every((x) => L.formForTask(view, x)?.id === L.formForTask(full, full.tasks.find((k) => k.id === x.id))?.id) };
+  });
+  await tc('TC-148', 'QA-07/11/12/21 Server answers', 'Health check; security headers on the API; a damaged session cookie; a formula saved with no settings', { health: [200, true], frame: 'DENY', nosniff: 'nosniff', badCookie: 401, formulaNull: 400 }, async () => {
+    const at = `http://localhost:${server.address().port}`;
+    const h = await fetch(at + '/api/health'), hj = await h.json();
+    const me = await fetch(at + '/api/auth/me', { headers: { Cookie: 'evalu_sid=%' } });
+    const f = await act(await login('hr'), 'saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', config: null });
+    return { health: [h.status, hj.ok], frame: me.headers.get('x-frame-options'), nosniff: me.headers.get('x-content-type-options'), badCookie: me.status, formulaNull: f.status };
+  });
+  await tc('TC-149', 'QA-10 Safe CSV', 'Cells of the Change history export: a formula, a minus, an @, plain text with quotes', ['"\'=HYPERLINK(""x"")"', '"\'-5"', '"\'@SUM(A1)"', '"Say ""hi"""'], async () => {
+    const { csvCell } = await import('../src/lib/csv.js');
+    return ['=HYPERLINK("x")', '-5', '@SUM(A1)', 'Say "hi"'].map(csvCell);
+  });
+  await tc('TC-150', 'QA-24 Email copies', 'With a mail account set, HR sends reminders: the messages that go out', { sent: true, toUb: true, subject: 'Reminder: evaluations to answer', link: true }, async () => strip(await realServer(`
+    const { sentForTests } = await import(${mod('server/mail.js')});
+    const s = await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } });
+    await call('/api/actions/sendReminders', { body: { periodId: 'p4' }, cookie: s.cookie });
+    for (let i = 0; i < 40 && !sentForTests.length; i++) await new Promise((r) => setTimeout(r, 50));
+    const m = sentForTests[0] || {};
+    return { sent: sentForTests.length > 0, toUb: sentForTests.every((x) => x.to.every((t) => /ubaguio\\.edu$/.test(t.address))), subject: m.subject, link: /Open evalU: https:\\/\\/evalu\\.test/.test(m.text || '') };`, { EVALU_DEMO: '1', EVALU_SMTP_URL: 'test', EVALU_APP_URL: 'https://evalu.test' })));
 } finally {
   server.close();
 }

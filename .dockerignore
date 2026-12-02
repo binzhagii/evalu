@@ -1,0 +1,8 @@
+node_modules
+dist
+server/data
+.git
+.env
+*.log
+docs/*.xlsx
+templates and for printing pdf

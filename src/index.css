@@ -26,7 +26,7 @@ aside nav { scrollbar-width:thin; scrollbar-color:#4a4f57 transparent; }
 aside nav button { display:flex; align-items:center; gap:11px; text-align:left; background:transparent; color:#c9ccd2; border:0; padding:9px 10px; border-radius:8px; font-size:14px; }
 aside nav button:hover { background:rgba(255,255,255,.07); color:#fff; }
 aside nav button.on { background:var(--pri); color:#fff; font-weight:600; }
-aside nav button .pill { margin-left:auto; background:#ff4d63; color:#fff; border-radius:99px; font-size:11px; font-weight:700; padding:1px 7px; }
+aside nav button .pill { margin-left:auto; background:#d1243b; color:#fff; border-radius:99px; font-size:11px; font-weight:700; padding:1px 7px; }
 aside nav button.on .pill { background:#fff; color:var(--pri); }
 details.advanced-panel > summary { cursor:pointer; list-style:none; }
 details.advanced-panel > summary::-webkit-details-marker { display:none; }
@@ -98,7 +98,7 @@ details.note summary { cursor:pointer; font-weight:600; }
 details.note[open] summary { margin-bottom:6px; }
 .badge { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; white-space:nowrap; background:#eef0f2; color:#4a4f57; }
 .badge.pending { background:var(--warn-l); color:var(--warn); }
-.badge.completed { background:var(--ok-l); color:var(--ok); }
+.badge.completed { background:var(--ok-l); color:#14652f; } /* darker green text: 4.5:1 or more (QA-30) */
 .badge.overdue { background:var(--bad-l); color:var(--bad); }
 .badge.info { background:var(--info-l); color:var(--info); }
 
@@ -136,8 +136,8 @@ td .meter-row { margin:0; min-width:150px; }
 
 /* release steps: HR -> Directors/VPs -> Faculty */
 .steps { display:flex; gap:4px; list-style:none; margin:0; padding:0; flex-wrap:wrap; }
-.steps li { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; padding:3px 10px; border-radius:99px; background:#f1f2f4; color:#8a8e96; }
-.steps li.done { background:var(--ok-l); color:var(--ok); }
+.steps li { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; padding:3px 10px; border-radius:99px; background:#f1f2f4; color:#5f646c; }
+.steps li.done { background:var(--ok-l); color:#14652f; }
 .steps li.now { background:var(--pri); color:#fff; }
 
 /* tabs (segmented) */
@@ -345,8 +345,8 @@ table.items tr.cat-row td { background:var(--bd2); font-weight:700; font-size:13
 .dist-h { min-width:180px; }
 .dist { display:flex; height:20px; min-width:160px; border-radius:6px; overflow:hidden; background:#eef0f2; font-size:11px; font-weight:700; color:#fff; }
 .dist span { display:flex; align-items:center; justify-content:center; min-width:0; overflow:hidden; }
-.dist .d1 { background:#b42318; } .dist .d2 { background:#e0632e; } .dist .d3 { background:#9aa1ab; }
-.dist .d4 { background:#4f8f6a; } .dist .d5 { background:#15803d; }
+.dist .d1 { background:#b42318; } .dist .d2 { background:#c2501c; } .dist .d3 { background:#6b7280; } /* colours dark enough for white numbers (QA-30) */
+.dist .d4 { background:#3d7a56; } .dist .d5 { background:#15803d; }
 .comments { margin-top:14px; padding-top:10px; border-top:1px solid var(--bd2); }
 .comments ul { margin:4px 0 10px; padding-left:20px; }
 .comments li { margin:3px 0; white-space:pre-wrap; }
@@ -786,3 +786,38 @@ table.fx-overview td.fx-dept button.link { font-weight:400; color:var(--mut); }
 .needs li { gap:12px; padding:8px 0; border-bottom:1px solid var(--bd2); }
 .needs li:last-child { border-bottom:none; }
 .needs li > span { flex:1 1 260px; }
+
+/* ---- QA fixes (1 Dec 2026) ---- */
+/* QA-27/28: a wide table scrolls inside its card at every screen size (1024 px laptops too), and a soft shadow
+   on the left or right edge shows that there is more to see. The shadows move away when the end is reached. */
+.card { overflow-x:auto; -webkit-overflow-scrolling:touch;
+  background:
+    linear-gradient(to right, var(--card) 30%, rgba(255,255,255,0)) left center / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--card) 30%, rgba(255,255,255,0)) right center / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(16,24,40,.16), rgba(16,24,40,0)) left center / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(16,24,40,.16), rgba(16,24,40,0)) right center / 14px 100% no-repeat scroll,
+    var(--card); }
+.comp-list { overflow-x:auto; }
+@media print { .card { background:#fff !important; } .comp-list { overflow:visible !important; } }
+/* QA-26: the actions of an account stay on one line where there is room */
+.row-actions { display:grid; grid-template-columns:repeat(2, max-content); gap:6px; }
+.row-actions button { padding:5px 10px; font-size:13px; white-space:nowrap; }
+/* QA-23: sign-in slips after a class-list import */
+.slips-box { margin:10px 0; padding:12px 14px; border:1px solid var(--bd); border-left:4px solid var(--pri); border-radius:8px; background:var(--card); }
+.slips-box table { margin-top:8px; }
+.slip-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+.slip { background:#fff; color:#000; border:1.5px dashed #555; border-radius:10px; padding:12px 14px; break-inside:avoid; page-break-inside:avoid; }
+.slip-head { display:flex; align-items:center; gap:8px; font-size:15px; }
+.slip-logo { height:26px; width:auto; }
+.slip-name { font-size:16px; font-weight:700; margin:6px 0 2px; }
+.slip-classes { font-size:12.5px; color:#444; }
+.slip dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:8px 0; font-size:13.5px; }
+.slip dt { color:#444; }
+.slip dd { margin:0; word-break:break-all; }
+.slip-pw { font-family:ui-monospace, Consolas, monospace; font-size:17px; font-weight:700; letter-spacing:.06em; }
+.slip-foot { font-size:11.5px; color:#444; }
+@media print {
+  body:has(.qr-overlay) .app { display:none !important; }
+  .slip-grid { grid-template-columns:1fr 1fr; gap:10px; }
+}
+.page-loading { padding:24px 4px; color:var(--mut); }

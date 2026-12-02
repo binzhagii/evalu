@@ -1,0 +1,9 @@
+# HTTPS in front of evalU. Caddy gets a free certificate for a public domain by itself.
+# On a campus-only address that the internet can't reach, replace the first line's block with:
+#   {$EVALU_DOMAIN} {
+#     tls internal          (or: tls /certs/evalu.crt /certs/evalu.key  with UB's certificate)
+#     ...
+{$EVALU_DOMAIN} {
+	encode gzip
+	reverse_proxy evalu:3000
+}

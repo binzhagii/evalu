@@ -280,9 +280,9 @@ export function Accounts() {
 
       {tab === 'list' && <Card title={`Accounts (${list.length})`} actions={<button onClick={() => { setAdding(true); setTemp(null); setMsg(''); }}>+ New account</button>}>
         <div className="row">
-          <input placeholder="Search name, username or email" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select value={role} onChange={setRole}><option value="">All roles</option>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
-          <Select value={dept} onChange={setDept}><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
+          <input placeholder="Search name, username or email" aria-label="Search accounts by name, username or email" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Select value={role} onChange={setRole} aria-label="Filter by role"><option value="">All roles</option>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <Select value={dept} onChange={setDept} aria-label="Filter by department"><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
           <label className="inline muted"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show deactivated</label>
         </div>
         <table>
@@ -299,13 +299,16 @@ export function Accounts() {
                     : u.mustChangePassword ? <Badge kind="pending">temporary password</Badge>
                       : <Badge kind="completed">active</Badge>}
                 </td>
-                <td className="row" style={{ margin: 0 }}>
-                  <button className="ghost" onClick={() => { setEditing(u.id); setTemp(null); setMsg(''); }}>Edit</button>
-                  {u.hasTempPassword && <button className="ghost" onClick={async () => { setMsg(''); const r = await act('showTempPassword', { userId: u.id }); if (r) setTemp(r); }}>Show temporary password</button>}
-                  {u.id !== user.id && u.active && <button className="ghost" onClick={() => reset(u)}>Reset password</button>}
-                  {u.id !== user.id && (u.active
-                    ? <button className="ghost" onClick={() => setActive(u, false)}>Deactivate</button>
-                    : <button className="ghost" onClick={() => setActive(u, true)}>Reactivate</button>)}
+                <td>
+                  {/* one compact row of actions (QA-26); each button names the person for screen readers */}
+                  <div className="row-actions">
+                    <button className="ghost" aria-label={`Edit ${u.name}`} onClick={() => { setEditing(u.id); setTemp(null); setMsg(''); }}>Edit</button>
+                    {u.hasTempPassword && <button className="ghost" aria-label={`Show the temporary password of ${u.name}`} onClick={async () => { setMsg(''); const r = await act('showTempPassword', { userId: u.id }); if (r) setTemp(r); }}>Temp. password</button>}
+                    {u.id !== user.id && u.active && <button className="ghost" aria-label={`Reset the password of ${u.name}`} onClick={() => reset(u)}>Reset password</button>}
+                    {u.id !== user.id && (u.active
+                      ? <button className="ghost" aria-label={`Deactivate ${u.name}`} onClick={() => setActive(u, false)}>Deactivate</button>
+                      : <button className="ghost" aria-label={`Reactivate ${u.name}`} onClick={() => setActive(u, true)}>Reactivate</button>)}
+                  </div>
                 </td>
               </tr>
             ))}

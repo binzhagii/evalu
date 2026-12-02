@@ -20,8 +20,12 @@ export async function verifyPassword(password, stored) {
   const actual = await scryptAsync(password, Buffer.from(salt, 'base64'), expected.length);
   return timingSafeEqual(actual, expected);
 }
+// Both of these give the same answer every time for the same input, and HR's data needs them for every evaluation
+// (about 1.2 s at university size), so the answers are kept in memory. Bounded, so memory can't grow without end.
+const remember = (map, k, make) => { let v = map.get(k); if (v === undefined) { if (map.size > 400000) map.clear(); v = make(); map.set(k, v); } return v; };
+const opaque = new Map(), plain = new Map();
 /** A number nobody can trace back without the key, for rows that must not show who they came from. */
-export const opaqueId = (id) => createHmac('sha256', KEY).update(id).digest('base64url').slice(0, 16);
+export const opaqueId = (id) => remember(opaque, id, () => createHmac('sha256', KEY).update(id).digest('base64url').slice(0, 16));
 export const sha256 = (s) => createHash('sha256').update(s).digest('base64url');
 
 function loadKey() {
@@ -42,6 +46,9 @@ export function encryptText(text) {
   return { iv: iv.toString('base64'), ct: ct.toString('base64'), tag: c.getAuthTag().toString('base64') };
 }
 export function decryptText(p) {
+  return remember(plain, `${p?.iv}|${p?.tag}`, () => decryptOnce(p));
+}
+function decryptOnce(p) {
   try {
     const d = createDecipheriv('aes-256-gcm', KEY, Buffer.from(p.iv, 'base64'));
     d.setAuthTag(Buffer.from(p.tag, 'base64'));
