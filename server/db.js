@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS responses (                                    -- a s
 CREATE TABLE IF NOT EXISTS answers (
   task_id TEXT NOT NULL REFERENCES responses(task_id) ON DELETE CASCADE,
   criterion_id TEXT NOT NULL,
-  value INTEGER NOT NULL CHECK (value BETWEEN 1 AND 5),
+  value INTEGER NOT NULL CHECK (value BETWEEN 1 AND 10),                      -- 1 to the highest rating of the tool (HR sets it, up to 10)
   weight REAL NOT NULL,                                                   -- weight at the time of submission
   PRIMARY KEY (task_id, criterion_id)
 );
@@ -153,6 +153,28 @@ CREATE TABLE IF NOT EXISTS sessions (
   addCols('evaluator_groups', { positions: 'TEXT', target_types: 'TEXT' }); // JSON: positions that belong to it automatically; categories it was made for
   addCols('periods', { start_date: 'TEXT', rules: 'TEXT', depts: 'TEXT', approvals: 'TEXT', last_auto: 'TEXT', policy: 'TEXT', rejections: 'TEXT', formulas: 'TEXT', opened_at: 'TEXT', last_forecast: 'TEXT', people: 'TEXT', auto: 'TEXT' }); // auto: what the system did or noted by itself (close notice, evaluations HR removed…) · // people: category and department of each person when the period was closed · // policy: the version in force for the period; rejections: VP returns with reasons
   addCols('responses', { instrument_id: 'TEXT' });
+  addCols('instruments', { scale: 'TEXT' });       // JSON {max, words}: the tool's ratings 1..max and their words; NULL = 1-4 with UB's words
+  addCols('responses', { scale_max: 'INTEGER' });  // the highest rating of the tool when it was answered; NULL = 4
+  addCols('past_results', { scale_max: 'INTEGER' }); // the final scale of an imported record; NULL = 4
+  // Answers were limited to 1-5. Tools can now go up to 10: rebuild that table once, keeping every answer (counted before and after).
+  if (/BETWEEN 1 AND 5\b/.test(sql.prepare("SELECT sql FROM sqlite_master WHERE name='answers'").get().sql)) {
+    sql.exec('PRAGMA foreign_keys = OFF');
+    sql.exec('BEGIN');
+    try {
+      const before = sql.prepare('SELECT count(*) n, coalesce(sum(value), 0) s FROM answers').get();
+      sql.exec(`CREATE TABLE answers_new (
+        task_id TEXT NOT NULL REFERENCES responses(task_id) ON DELETE CASCADE,
+        criterion_id TEXT NOT NULL,
+        value INTEGER NOT NULL CHECK (value BETWEEN 1 AND 10),
+        weight REAL NOT NULL,
+        PRIMARY KEY (task_id, criterion_id));
+      INSERT INTO answers_new (task_id, criterion_id, value, weight) SELECT task_id, criterion_id, value, weight FROM answers ORDER BY rowid;`);
+      const after = sql.prepare('SELECT count(*) n, coalesce(sum(value), 0) s FROM answers_new').get();
+      if (after.n !== before.n || after.s !== before.s) throw new Error(`answers: ${before.n} rows before, ${after.n} after`);
+      sql.exec('DROP TABLE answers; ALTER TABLE answers_new RENAME TO answers; COMMIT;');
+    } catch (e) { sql.exec('ROLLBACK'); sql.exec('PRAGMA foreign_keys = ON'); throw e; }
+    sql.exec('PRAGMA foreign_keys = ON');
+  }
   addCols('audit_log', { prev_hash: 'TEXT', hash: 'TEXT' }); // tamper-evident chain (see addAudit)
   // Forms used to allow only one per pairing (UNIQUE). Versions need several, so rebuild that table once.
   if (/UNIQUE/i.test(sql.prepare("SELECT sql FROM sqlite_master WHERE name='instruments'").get().sql)) {
@@ -178,7 +200,7 @@ const TABLES = [
   { name: 'sections', key: ['id'], rows: (db) => db.sections.map((s) => ({ id: s.id, code: s.code, subject: s.subject, faculty_id: s.facultyId, dept: s.dept, class_type: s.classType || null, term: s.term || null, exempt: s.exempt == null ? null : Number(s.exempt), evaluated: s.evaluated == null ? null : Number(s.evaluated), replaced: s.replaced ? JSON.stringify(s.replaced) : null })) },
   { name: 'section_students', key: ['section_id', 'student_id'], rows: (db) => db.sections.flatMap((s) => s.studentIds.map((st) => ({ section_id: s.id, student_id: st }))) },
   { name: 'criteria', key: ['id'], rows: (db) => db.criteria.map((c) => ({ id: c.id, text: c.text, levels: c.levels?.length ? JSON.stringify(c.levels) : null })) },
-  { name: 'instruments', key: ['id'], rows: (db) => db.instruments.map((i) => ({ id: i.id, name: i.name, target_type: i.targetType, evaluator_group: i.group, dept: i.dept ?? null, version: i.version ?? 1, active: i.active === false ? 0 : 1, categories: i.categories && Object.keys(i.categories).length ? JSON.stringify(i.categories) : null, variant: i.variant || null, status: i.status || null })) },
+  { name: 'instruments', key: ['id'], rows: (db) => db.instruments.map((i) => ({ id: i.id, name: i.name, target_type: i.targetType, evaluator_group: i.group, dept: i.dept ?? null, version: i.version ?? 1, active: i.active === false ? 0 : 1, categories: i.categories && Object.keys(i.categories).length ? JSON.stringify(i.categories) : null, variant: i.variant || null, status: i.status || null, scale: i.scale ? JSON.stringify(i.scale) : null })) },
   { name: 'instrument_items', key: ['instrument_id', 'criterion_id'], rows: (db) => db.instruments.flatMap((i) => i.items.map((it) => ({ instrument_id: i.id, criterion_id: it.criterionId, weight: it.weight, category: it.category || null }))) },
   { name: 'group_weights', key: ['target_type', 'evaluator_group'], rows: (db) => Object.entries(db.rules).flatMap(([tt, r]) => Object.entries(r).map(([g, w]) => ({ target_type: tt, evaluator_group: g, weight: w }))) },
   { name: 'periods', key: ['id'], rows: (db) => db.periods.map((p) => ({ id: p.id, name: p.name, start_date: p.startDate ?? null, deadline: p.deadline, status: p.status, release_stage: p.releaseStage, threshold_checked: p.thresholdChecked ? 1 : 0, rules: p.rules ? JSON.stringify(p.rules) : null, depts: p.depts?.length ? JSON.stringify(p.depts) : null, approvals: p.approvals?.length ? JSON.stringify(p.approvals) : null, last_auto: p.lastAuto ?? null, policy: p.policy ? JSON.stringify(p.policy) : null, rejections: p.rejections?.length ? JSON.stringify(p.rejections) : null, formulas: p.formulas && Object.keys(p.formulas).length ? JSON.stringify(p.formulas) : null, opened_at: p.openedAt ?? null, last_forecast: p.lastForecast ?? null, people: p.people ? JSON.stringify(p.people) : null, auto: p.auto && Object.keys(p.auto).length ? JSON.stringify(p.auto) : null })) },
@@ -186,10 +208,10 @@ const TABLES = [
   { name: 'tasks', key: ['id'], rows: (db) => db.tasks.map((t) => ({ id: t.id, period_id: t.periodId, evaluator_id: t.evaluatorId, target_id: t.targetId, evaluator_group: t.group, section_id: t.sectionId, draft: t.draft ? JSON.stringify(t.draft) : null })) },
   { name: 'results', key: ['period_id', 'target_id'], rows: (db) => (db.results || []).map((r) => ({ period_id: r.periodId, target_id: r.targetId, data: JSON.stringify(r.data) })) },
   { name: 'plans', key: ['id'], rows: (db) => (db.plans || []).map((p) => ({ id: p.id, target_id: p.targetId, period_id: p.periodId, data: JSON.stringify(p) })) },
-  { name: 'responses', key: ['task_id'], rows: (db) => db.tasks.filter((t) => t.response).map((t) => ({ task_id: t.id, submitted_at: t.response.submittedAt, instrument_id: t.response.instrumentId ?? null, comment: t.response.comment ? JSON.stringify(t.response.comment) : null })) },
+  { name: 'responses', key: ['task_id'], rows: (db) => db.tasks.filter((t) => t.response).map((t) => ({ task_id: t.id, submitted_at: t.response.submittedAt, instrument_id: t.response.instrumentId ?? null, scale_max: t.response.max ?? null, comment: t.response.comment ? JSON.stringify(t.response.comment) : null })) },
   { name: 'answers', key: ['task_id', 'criterion_id'], rows: (db) => db.tasks.filter((t) => t.response).flatMap((t) => Object.entries(t.response.answers).map(([c, v]) => ({ task_id: t.id, criterion_id: c, value: v, weight: t.response.weights[c] ?? 1 }))) },
   { name: 'result_requests', key: ['id'], rows: (db) => db.requests.map((r) => ({ id: r.id, period_id: r.periodId, target_id: r.targetId, office: r.office, head_id: r.headId, by_id: r.byId, at: r.at })) },
-  { name: 'past_results', key: ['id'], rows: (db) => db.pastResults.map((r) => ({ id: r.id, user_id: r.userId, period_label: r.periodLabel, final: r.final, note: r.note ?? null, imported_at: r.importedAt })) },
+  { name: 'past_results', key: ['id'], rows: (db) => db.pastResults.map((r) => ({ id: r.id, user_id: r.userId, period_label: r.periodLabel, final: r.final, note: r.note ?? null, imported_at: r.importedAt, scale_max: r.scaleMax ?? null })) },
   { name: 'policies', key: ['version'], rows: (db) => (db.policies || []).map((x) => ({ version: x.version, data: JSON.stringify(x.policy), at: x.at, by_id: x.byId ?? null, by_name: x.byName ?? null, reason: x.reason ?? null })) },
   { name: 'settings', key: ['key'], rows: (db) => Object.entries(db.settings || {}).map(([key, v]) => ({ key, value: JSON.stringify(v) })) },
   { name: 'notifications', key: ['id'], rows: (db) => db.notifications.map((n) => ({ id: n.id, key: n.key ?? null, user_id: n.userId, kind: n.kind, at: n.at, read: n.read ? 1 : 0, text: n.text })) },
@@ -217,7 +239,7 @@ function readFromTables() {
   for (const r of all('SELECT * FROM instrument_items ORDER BY rowid')) (items[r.instrument_id] ||= []).push({ criterionId: r.criterion_id, weight: r.weight, ...(r.category && { category: r.category }) });
   db.instruments = all('SELECT * FROM instruments ORDER BY rowid').map((i) => ({
     id: i.id, name: i.name, targetType: i.target_type, group: i.evaluator_group, dept: i.dept, version: i.version, active: !!i.active,
-    categories: i.categories ? JSON.parse(i.categories) : {}, items: items[i.id] || [], ...(i.variant && { variant: i.variant }), ...(i.status && { status: i.status }),
+    categories: i.categories ? JSON.parse(i.categories) : {}, items: items[i.id] || [], ...(i.variant && { variant: i.variant }), ...(i.status && { status: i.status }), ...(i.scale && { scale: JSON.parse(i.scale) }),
   }));
   db.rules = {};
   for (const r of all('SELECT * FROM group_weights ORDER BY rowid')) (db.rules[r.target_type] ||= {})[r.evaluator_group] = r.weight;
@@ -232,13 +254,13 @@ function readFromTables() {
     x.answers[a.criterion_id] = a.value; x.weights[a.criterion_id] = a.weight;
   }
   const responses = {};
-  for (const r of all('SELECT * FROM responses')) responses[r.task_id] = { ...(answers[r.task_id] || { answers: {}, weights: {} }), comment: r.comment ? JSON.parse(r.comment) : null, submittedAt: r.submitted_at, instrumentId: r.instrument_id };
+  for (const r of all('SELECT * FROM responses')) responses[r.task_id] = { ...(answers[r.task_id] || { answers: {}, weights: {} }), comment: r.comment ? JSON.parse(r.comment) : null, submittedAt: r.submitted_at, instrumentId: r.instrument_id, ...(r.scale_max && { max: r.scale_max }) };
   db.tasks = all('SELECT * FROM tasks ORDER BY rowid').map((t) => ({
     id: t.id, periodId: t.period_id, evaluatorId: t.evaluator_id, targetId: t.target_id, group: t.evaluator_group, sectionId: t.section_id,
     draft: t.draft ? JSON.parse(t.draft) : null, response: responses[t.id] || null,
   }));
   db.requests = all('SELECT * FROM result_requests ORDER BY rowid').map((r) => ({ id: r.id, periodId: r.period_id, targetId: r.target_id, office: r.office, headId: r.head_id, byId: r.by_id, at: r.at }));
-  db.pastResults = all('SELECT * FROM past_results ORDER BY rowid').map((r) => ({ id: r.id, userId: r.user_id, periodLabel: r.period_label, final: r.final, note: r.note, importedAt: r.imported_at }));
+  db.pastResults = all('SELECT * FROM past_results ORDER BY rowid').map((r) => ({ id: r.id, userId: r.user_id, periodLabel: r.period_label, final: r.final, note: r.note, importedAt: r.imported_at, ...(r.scale_max && { scaleMax: r.scale_max }) }));
   db.formulas = all('SELECT * FROM formulas ORDER BY rowid').map((f) => ({ id: f.id, key: f.key, targetType: f.target_type, dept: f.dept, version: f.version, status: f.status, config: JSON.parse(f.config), meta: f.meta ? JSON.parse(f.meta) : {} }));
   db.results = all('SELECT * FROM results ORDER BY rowid').map((r) => ({ periodId: r.period_id, targetId: r.target_id, data: JSON.parse(r.data) }));
   db.plans = all('SELECT * FROM plans ORDER BY rowid').map((r) => JSON.parse(r.data));

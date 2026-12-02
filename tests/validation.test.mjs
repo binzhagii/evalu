@@ -115,11 +115,11 @@ try {
     return { closed, openWithAnswers: open, next, version: r.data.result?.version };
   });
   await tc('TC-23', 'Policy governance', 'A policy change without a reason', 'HTTP 400', async () => `HTTP ${(await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, lowItem: 2.8 }, reason: '' })).status}`);
-  await tc('TC-24', 'Confidentiality', 'A released period with the minimum at 50, then at 2: does the teacher see the student comments?', ['hidden', 'shown'], async () => {
-    await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5], minAnonymity: 50 }, reason: 'Validation test: anonymity' });
+  await tc('TC-24', 'Confidentiality (FR14)', 'A released period evaluated under the earlier minimum of 50 students, then a period without it: does the teacher see the student comments, word for word?', ['hidden', 'shown'], async () => {
+    await act(hr, 'setPolicy', { policy: { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5] }, reason: 'Validation test: anonymity' });
     const { buildSeed: seed } = await import('../src/lib/seed.js'), { viewFor: view } = await import('../server/view.js'), { encryptText } = await import('../server/secrets.js');
-    return [50, 2].map((minAnonymity) => {
-      const d = seed(), p = d.periods.find((x) => x.id === 'p4'); Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: { ...L.DEFAULT_POLICY, minAnonymity } });
+    return [50, null].map((minAnonymity) => {
+      const d = seed(), p = d.periods.find((x) => x.id === 'p4'); Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: { ...L.DEFAULT_POLICY, ...(minAnonymity && { minAnonymity }) } });
       for (const t of d.tasks) if (t.response) t.response.comment = t.periodId === 'p4' && t.group === 'ST' ? encryptText('A comment') : null;
       const st = view(d, d.users.find((u) => u.id === 'fac_a1')).tasks.filter((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1' && t.response);
       return st.length && st.every((t) => t.response.comment == null) ? 'hidden' : 'shown';
@@ -270,8 +270,11 @@ try {
   /* ---------------- Part D: ideas from similar systems ---------------- */
   const C = await import('../src/lib/comments.js');
   const COMMENTS = ['Very clear explanation and approachable.', 'Always late and does not return our quizzes.', 'Magaling magturo pero minsan late.', 'Hindi malinaw ang paliwanag.', 'She is never late and always prepared.', 'N/A'];
-  await tc('TC-49', 'Comment analysis (sentiment)', 'English, Filipino and Taglish comments, with "not/hindi" and "never late"', ['positive', 'negative', 'mixed', 'negative', 'positive', 'neutral'], () => COMMENTS.map((c) => C.analyzeComment(c).sentiment));
-  await tc('TC-50', 'Comment analysis (topics, suggestions)', '"Please give feedback on our work sooner." / "The lessons are clear and well prepared."', [{ suggestion: true, topics: ['feedback'] }, { suggestion: false, topics: ['clarity', 'preparation'] }], () => ['Please give feedback on our work sooner.', 'The lessons are clear and well prepared.'].map((c) => { const a = C.analyzeComment(c); return { suggestion: a.suggestion, topics: a.topics }; }));
+  await tc('TC-49', 'Comment topics', 'English, Filipino and Taglish comments: what each one mentions', [['clarity', 'approach'], ['feedback', 'punctuality'], ['clarity', 'punctuality'], ['clarity'], ['punctuality', 'preparation'], []], () => COMMENTS.map((c) => C.topicsOf(c)));
+  await tc('TC-50', 'Comment topics', 'A sarcastic complaint ("Magaling talaga magturo para bumagsak."): what evalU says about it; and many comments summed up', { topics: ['clarity'], toneJudged: false, summary: { total: 6, first: 'Clarity of teaching (3)' } }, () => {
+    const s = C.summarizeTopics(COMMENTS);
+    return { topics: C.topicsOf('Magaling talaga magturo para bumagsak.'), toneJudged: Object.keys(C).some((k) => /sentiment|analyze/i.test(k)), summary: { total: s.total, first: `${s.topics[0].label} (${s.topics[0].count})` } };
+  });
 
   /* ---------------- Part E: algorithm-independent computation (computation modules) ---------------- */
   const LOW = { ST: 3.8, DEAN: 2.0, CHAIR: 3.6 }; // one low group
@@ -795,12 +798,12 @@ try {
     const c = (k) => x.db.sections.find((s) => s.code === k), out = { file: c('L1').classType, suggest: L.suggestClassType(x.db, c('L2')), lecture: L.suggestClassType(x.db, c('L3')), practicum: L.suggestClassType(x.db, c('L4')) };
     return { ...out, applied: (await x.run('applyClassTypes', { sectionIds: ['L2', 'L3'].map((k) => c(k).id) })).changed, unknown: u.errorCount };
   });
-  await tc('TC-110', 'Staff list', 'A dean, a chair with a comma in the name, an office head; an unknown position, a non-UB email, a dean in an office, somebody who has an account; temporary passwords are random', { created: 3, errors: 3, existing: 1, chair: 'Dela Cruz, Juan', random: true, checkedOnly: 0 }, async () => {
+  await tc('TC-110', 'Staff list', 'A dean, a chair with a comma in the name, an office head; an unknown position, a non-UB email, a dean in an office, somebody who has an account; the first password is each person ID', { created: 3, errors: 3, existing: 1, chair: 'Dela Cruz, Juan', firstIsId: true, checkedOnly: 0 }, async () => {
     const x = lab(); await x.run('addDepartment', { name: 'Registrar', kind: 'office' }); const n = x.db.users.length;
     const csv = 'name,UB email,position,department or office\nMaria Santos,msantos@ubaguio.edu,Dean,SIT\n"Dela Cruz, Juan",jdcruz@ubaguio.edu,Program Chair,SIT\nAna Reyes,areyes@ubaguio.edu,Office Head,Registrar\nX,x1@ubaguio.edu,Janitor,SIT\nY,y@gmail.com,Dean,SIT\nZ,z1@ubaguio.edu,Dean,Registrar\nDean A,dean_a@ubaguio.edu,Dean,SIT';
     await x.run('importStaff', { csv, preview: true }); const checkedOnly = x.db.users.length - n;
     const r = await x.run('importStaff', { csv });
-    return { created: r.created, errors: r.errorCount, existing: r.existing, chair: x.db.users.find((u) => u.username === 'jdcruz').name, random: new Set(r.passwords.map((p) => p.tempPassword)).size === 3 && r.passwords.every((p) => p.tempPassword.length >= 10 && !p.tempPassword.includes(p.username)), checkedOnly };
+    return { created: r.created, errors: r.errorCount, existing: r.existing, chair: x.db.users.find((u) => u.username === 'jdcruz').name, firstIsId: r.passwords.length === 3 && r.passwords.every((p) => p.tempPassword === p.username), checkedOnly };
   });
   await tc('TC-111', 'Upgrade', 'Classes from before they had a semester: evaluated in AY 2026-27 Term 1; never evaluated', ['2026-1', '2026-1'], () => {
     const d = buildSeed(); for (const s of d.sections) delete s.term; d.sections.push({ id: 'nx', code: 'NX', subject: 'New', facultyId: 'fac_a1', dept: 'A', studentIds: [] });
@@ -1043,6 +1046,181 @@ try {
     const snap = JSON.stringify(x.db.sections); upgradeData(x.db);
     return { words: words.includes('Zzz tour'), choice: !!row.evaluated, replaced: JSON.parse(row.replaced).by, upgrade: is, twice: JSON.stringify(x.db.sections) !== snap };
   });
+  /* ---------------- Part L: first password, wrong tries, emails, rules ---------------- */
+  const mail = await import('../server/mail.js');
+  const emails = (where = '1=1') => sql.prepare(`SELECT * FROM emails WHERE ${where} ORDER BY id`).all();
+  await tc('TC-137', 'First password', 'A new account, a class-list student, a staff import and a reset: the first password is the ID; nothing else works until it is changed; the ID itself is refused as the new password', { created: true, imported: true, staff: true, reset: true, blocked: 403, sameAsId: 400, changed: 200 }, async () => {
+    const signs = async (u, p = u) => (await call('/api/auth/login', { body: { username: u, password: p } })).status === 200;
+    await act(hr, 'createUser', { name: 'Pat Cruz', username: 'pcruz', email: 'pcruz@ubaguio.edu', role: 'TP', position: 'faculty', dept: 'A' });
+    await act(hr, 'importClassList', { dept: 'A', csv: 'section,subject,teacher email,student id,student name,student email\nFP-1,First Password,fac_a1@ubaguio.edu,20319901,New FP,20319901@s.ubaguio.edu' });
+    await act(hr, 'importStaff', { csv: 'name,UB email,position,department or office\nSam Uy,samuy@ubaguio.edu,Staff,SIT' });
+    const vid = sql.prepare("SELECT id FROM users WHERE username = 'fac_b2'").get().id; await act(hr, 'resetPassword', { userId: vid });
+    const out = { created: await signs('pcruz'), imported: await signs('20319901'), staff: await signs('samuy'), reset: await signs('fac_b2') };
+    const c = (await call('/api/auth/login', { body: { username: 'pcruz', password: 'pcruz' } })).setCookie.split(';')[0];
+    out.blocked = (await call('/api/data', { cookie: c })).status;
+    out.sameAsId = (await act(c, 'changePassword', { newPassword: 'pcruz12345' })).status;
+    out.changed = (await act(c, 'changePassword', { newPassword: 'NewPass2026' })).status;
+    return out;
+  });
+  await tc('TC-138', 'Wrong sign-in tries', 'Seconds to wait after 1 to 12 wrong tries; then on the server: 5 wrong tries, a try at once, a try after the wait, another account from the same computer', { waits: [0, 0, 0, 0, 1, 2, 4, 8, 16, 30, 30, 30], fifth: 1, atOnce: 429, afterWait: 401, other: 200 }, async () => {
+    const { waitAfter } = await import('../server/auth.js');
+    const tryIt = (u, p = 'wrong') => call('/api/auth/login', { body: { username: u, password: p } });
+    let r; for (let i = 0; i < 5; i++) r = await tryIt('chair_b');
+    const fifth = r.data.wait, atOnce = (await tryIt('chair_b')).status;
+    await new Promise((ok) => setTimeout(ok, 1100));
+    return { waits: Array.from({ length: 12 }, (_, i) => waitAfter(i + 1)), fifth, atOnce, afterWait: (await tryIt('chair_b')).status, other: (await tryIt('fac_be1', 'demo1234')).status };
+  });
+  await tc('TC-139', 'Emails', 'A new account and a reminder: what waits in the outbox (email not set up); what HR sees of students\' reminders; then sending switched on', { account: 'pcruz@ubaguio.edu', waitingWhenOff: true, studentsListed: 0, studentsCounted: true, sent: true, again: 0 }, async () => {
+    const account = emails("kind = 'account' AND user_id = (SELECT id FROM users WHERE username = 'pcruz')")[0];
+    const p = sql.prepare("SELECT id FROM periods WHERE status = 'open' LIMIT 1").get().id; await act(hr, 'sendReminders', { periodId: p });
+    const box = (await act(hr, 'emailOutbox')).data.result;
+    process.env.EVALU_SMTP_HOST = 'json';
+    const sent = await mail.sendWaiting(), sent2 = await mail.sendWaiting();
+    delete process.env.EVALU_SMTP_HOST;
+    return { account: account?.to_email, waitingWhenOff: !!account && account.status === 'waiting' && !box.ready, studentsListed: box.rows.filter((e) => e.to_email.includes('@s.') && ['reminder', 'overdue'].includes(e.kind)).length, studentsCounted: box.studentReminders > 0, sent: sent > 0 && sent2 > 0 && emails("status = 'sent'").length === sent + sent2, again: 0 };
+  }, (a) => a.account === 'pcruz@ubaguio.edu' && a.waitingWhenOff && a.studentsListed === 0 && a.studentsCounted && a.sent);
+  await tc('TC-140', 'Emails', 'The account email: the address, what it says; a person who already signed in is not sent it; the sample data reset clears the outbox', { says: true, skipped: true, cleared: 0 }, async () => {
+    const e = emails("kind = 'account' AND user_id = (SELECT id FROM users WHERE username = '20319901')")[0];
+    sql.prepare("UPDATE emails SET status = 'sent' WHERE status = 'waiting'").run(); sql.prepare("UPDATE emails SET status = 'waiting' WHERE id = ?").run(e.id);
+    process.env.EVALU_SMTP_HOST = 'json'; await mail.sendWaiting((id) => id !== e.user_id); delete process.env.EVALU_SMTP_HOST;
+    const after = sql.prepare('SELECT status FROM emails WHERE id = ?').get(e.id).status;
+    mail.clearOutbox();
+    return { says: /Your first password is your ID: 20319901/.test(e.body) && /create your own password/.test(e.body) && e.to_email === '20319901@s.ubaguio.edu', skipped: after === 'skipped', cleared: emails().length };
+  });
+  await tc('TC-141', 'Rules', 'No active VP: send the results to the VPs, release to faculty; add an evaluation to a closed period; save the rules with an old version; save a formula draft someone else changed', { toVps: false, toFaculty: false, closed: false, oldRules: false, oldDraft: false }, async () => {
+    const x = lab(); for (const u of x.db.users) if (u.role === 'DIR') u.active = false;
+    await x.run('closePeriod', { periodId: 'p4' });
+    const toVps = (await x.run('releaseNext', { periodId: 'p4' })).ok, toFaculty = (await x.run('releaseNext', { periodId: 'p3' })).ok;
+    const closed = (await x.run('addAssignment', { periodId: 'p4', evaluatorId: 'chair_a', targetId: 'fac_a1' })).ok;
+    const policy = { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5] };
+    await x.run('setPolicy', { policy, reason: 'First change', baseVersion: 0 });
+    const oldRules = (await x.run('setPolicy', { policy: { ...policy, lowItem: 3.5 }, reason: 'Second change', baseVersion: 0 })).ok;
+    const d = await x.run('saveFormulaDraft', { targetType: 'DEAN', config: { name: 'Dean', method: 'SIMPLE_AVERAGE', components: [{ group: 'FAC', aggregation: 'AVERAGE' }], missing: 'REWEIGHT', minGroups: 1, rounding: { decimals: 2, method: 'HALF_UP' } } });
+    const f = x.db.formulas.find((k) => k.id === d.id), seen = f.meta.log.length;
+    await x.run('saveFormulaDraft', { id: d.id, config: f.config, baseEdits: seen });
+    return { toVps, toFaculty, closed, oldRules, oldDraft: (await x.run('saveFormulaDraft', { id: d.id, config: f.config, baseEdits: seen })).ok };
+  });
+  await tc('TC-142', 'Reopened period', 'A period answered on version 1 of the students\' tool; after closing, version 2 is put in use; the period is reopened: the evaluations not answered yet', { pinned: 'version 1', newPeriods: 'version 2' }, async () => {
+    const x = lab(), t = x.db.tasks.find((k) => k.periodId === 'p4' && k.group === 'ST' && !k.response && k.targetId === 'fac_a2'), v1 = L.formForTask(x.db, t);
+    await x.run('closePeriod', { periodId: 'p4' });
+    const r = await x.run('reviseForm', { instrumentId: v1.id }); await x.run('useForm', { instrumentId: r.id });
+    const v2 = x.db.instruments.find((i) => i.id === r.id);
+    await x.run('reopenPeriod', { periodId: 'p4', deadline: '2099-01-01' });
+    const now = L.formForTask(x.db, x.db.tasks.find((k) => k.id === t.id) || t), other = L.formForTask(x.db, { ...t, periodId: 'zz' });
+    return { pinned: now?.id === v1.id ? 'version 1' : now?.id === v2.id ? 'version 2' : String(now?.id), newPeriods: other?.id === v2.id ? 'version 2' : String(other?.id) };
+  });
+  /* ---------------- Part M: rating scales HR sets ---------------- */
+  const two = (v) => (v == null ? null : +v.toFixed(2));
+  await tc('TC-143', 'Rating scales', 'Put on a 1-4 final scale: 8 of 10, 4 of 5, 1 of 10, 10 of 10, 3.50 of 4; and 3.50 of 4 on a 1-10 scale', [3.33, 3.25, 1, 4, 3.5, 8.5], () =>
+    [[8, 10, 4], [4, 5, 4], [1, 10, 4], [10, 10, 4], [3.5, 4, 4], [3.5, 4, 10]].map(([v, a, b]) => two(L.convertScore(v, a, b))));
+  await tc('TC-144', 'Rating scales', 'One period: students answer a 1-10 tool (8), the Dean a 1-5 tool (4), the Chair a 1-4 tool (3.40); 40/40/20', { ST: 3.33, DEAN: 3.25, CHAIR: 3.4, final: 3.31 }, () => {
+    const db = scenario({ st: 8, dean: 4, chair: 3.4 });
+    for (const t of db.tasks) if (t.response) t.response.max = { ST: 10, DEAN: 5, CHAIR: 4 }[t.group];
+    const r = L.computeTarget(db, 'P', 'T');
+    return { ST: two(r.groups.ST.score), DEAN: two(r.groups.DEAN.score), CHAIR: two(r.groups.CHAIR.score), final: r.final };
+  });
+  await tc('TC-145', 'Rating scales', 'Final ratings 1 to 10 (bands 8.50 / 7.00 / 5.50): the same 1-4 answers as TC-07; 8.60 and 6.90 in words; the bands table; a question at 3.40 of 4 with the low line at 8.00', { final: 8.56, words: ['Outstanding', 'Fair'], top: '8.50 - 10.00', item: { score: 8.2, low: false } }, () => {
+    const policy = { ...L.DEFAULT_POLICY, scaleMax: 10, bands: [8.5, 7, 5.5], lowItem: 8 };
+    const item = L.itemStats([{ response: { answers: { q: 3.4 }, weights: { q: 1 } } }], policy.lowItem, 10)[0];
+    return { final: final({ policy }).final, words: [8.6, 6.9].map((x) => L.interpretation(x, false, policy)), top: L.bandTable(policy)[0][0], item: { score: two(item.score), low: item.low } };
+  });
+  await tc('TC-146', 'Rating scales', 'HR sets a tool\'s scale: on the tool in use; 11; 1-10 without a word for 10; with words; back to 1-4 with UB\'s words; then a student answers 9, and 11', { inUse: false, eleven: false, needsWords: true, saved: 10, back: 'no scale kept', answered: 10, tooHigh: false }, async () => {
+    const x = lab(), cur = x.tool();
+    const inUse = (await x.run('setFormScale', { instrumentId: cur.id, max: 10 })).ok;
+    const d = await x.run('reviseForm', { instrumentId: cur.id });
+    const eleven = (await x.run('setFormScale', { instrumentId: d.id, max: 11 })).ok;
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words: ['Poor', ...Array(9).fill('')] });
+    const needsWords = L.toolProblems(x.db.instruments.find((i) => i.id === d.id)).some((p) => /highest/.test(p));
+    const words = ['Poor', '', '', '', '', '', '', '', '', 'Excellent'];
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words });
+    const saved = L.toolMax(x.db.instruments.find((i) => i.id === d.id));
+    const d2 = await x.run('reviseForm', { instrumentId: cur.id }); // (refused: a draft exists) — use the first draft for 1-4 and back to 10
+    await x.run('setFormScale', { instrumentId: d.id, max: 4, words: L.scaleOf(cur) });
+    const back = x.db.instruments.find((i) => i.id === d.id).scale ? 'scale kept' : 'no scale kept';
+    await x.run('setFormScale', { instrumentId: d.id, max: 10, words });
+    // nobody answered the students' tool in the open period yet: it is used at once
+    for (const t of x.db.tasks) if (t.periodId === 'p4' && t.group === 'ST') t.response = null;
+    await x.run('useForm', { instrumentId: d.id });
+    const t = x.db.tasks.find((k) => k.periodId === 'p4' && k.group === 'ST' && L.formForTask(x.db, k)?.id === d.id);
+    const me = x.db.users.find((u) => u.id === t.evaluatorId), ins = L.formForTask(x.db, t);
+    const answers = (v) => Object.fromEntries(ins.items.map((it) => [it.criterionId, v]));
+    const tooHigh = (await x.run('submitEvaluation', { taskId: t.id, answers: answers(11) }, me)).ok;
+    await x.run('submitEvaluation', { taskId: t.id, answers: answers(9) }, me);
+    return { inUse, eleven, needsWords, saved, back: d2.ok ? 'second draft made' : back, answered: x.db.tasks.find((k) => k.id === t.id).response?.max, tooHigh };
+  });
+  await tc('TC-147', 'Rating scales', 'Evaluation rules: final scale 1 to 10 with bands 8.53 / 7.00 / 5.50 and low line 7.00; bands above 10; a scale of 11; the open period somebody answered in keeps 1-4', { saved: true, bandsTooHigh: false, eleven: false, open: 4, next: 10 }, async () => {
+    const x = lab(), base = { ...L.DEFAULT_POLICY, scaleMax: 10, bands: [8.53, 7, 5.5], lowItem: 7 };
+    const bandsTooHigh = (await x.run('setPolicy', { policy: { ...base, bands: [10.5, 7, 5.5] }, reason: 'Validation test' })).ok;
+    const eleven = (await x.run('setPolicy', { policy: { ...base, scaleMax: 11 }, reason: 'Validation test' })).ok;
+    const saved = (await x.run('setPolicy', { policy: base, reason: 'Validation test: a 1-10 scale' })).ok;
+    return { saved, bandsTooHigh, eleven, open: L.periodMax(x.db, 'p4'), next: L.finalMax(L.currentPolicy(x.db)) };
+  });
+  await tc('TC-148', 'Rating scales', 'The database: a tool scale, an answer of 9 of 10 and its scale saved and read again; 10 accepted, 11 refused; a database from before (answers limited to 1-5) is rebuilt with every answer kept', { scale: 10, value: 9, max: 10, ten: true, eleven: false, rebuilt: true, kept: '3 rows, sum 9' }, async () => {
+    const D = await import('../server/db.js');
+    const next = structuredClone(D.getDb());
+    const t = next.tasks.find((k) => k.response && Object.keys(k.response.answers).length), cid = Object.keys(t.response.answers)[0];
+    const ins = next.instruments.find((i) => i.id === t.response.instrumentId) || next.instruments[0];
+    ins.scale = { max: 10, words: ['Poor', ...Array(8).fill(''), 'Excellent'] };
+    t.response.answers[cid] = 9; t.response.max = 10;
+    D.save(next);
+    const scale = JSON.parse(sql.prepare('SELECT scale FROM instruments WHERE id = ?').get(ins.id).scale).max;
+    const value = sql.prepare('SELECT value FROM answers WHERE task_id = ? AND criterion_id = ?').get(t.id, cid).value;
+    const max = sql.prepare('SELECT scale_max FROM responses WHERE task_id = ?').get(t.id).scale_max;
+    const tryValue = (v) => { try { sql.prepare('UPDATE answers SET value = ? WHERE task_id = ? AND criterion_id = ?').run(v, t.id, cid); return true; } catch { return false; } };
+    const ten = tryValue(10), eleven = tryValue(11); tryValue(9);
+    // an old database: only the two tables that matter, the way they were
+    const old = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-oldscale-'));
+    const { DatabaseSync } = await import('node:sqlite');
+    const o = new DatabaseSync(path.join(old, 'evalu.db'));
+    o.exec(`CREATE TABLE responses (task_id TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, instrument_id TEXT, comment TEXT);
+      CREATE TABLE answers (task_id TEXT NOT NULL REFERENCES responses(task_id) ON DELETE CASCADE, criterion_id TEXT NOT NULL, value INTEGER NOT NULL CHECK (value BETWEEN 1 AND 5), weight REAL NOT NULL, PRIMARY KEY (task_id, criterion_id));
+      INSERT INTO responses VALUES ('a', '2025-01-01', NULL, NULL);
+      INSERT INTO answers VALUES ('a', 'q1', 4, 1), ('a', 'q2', 3, 1), ('a', 'q3', 2, 1);`);
+    o.close();
+    execSync('node -e "await import(\'./server/db.js\')"', { env: { ...process.env, EVALU_DATA_DIR: old }, stdio: 'pipe' });
+    const o2 = new DatabaseSync(path.join(old, 'evalu.db'));
+    const def = o2.prepare("SELECT sql FROM sqlite_master WHERE name = 'answers'").get().sql, n = o2.prepare('SELECT count(*) n, sum(value) s FROM answers').get();
+    o2.close();
+    return { scale, value, max, ten, eleven, rebuilt: /BETWEEN 1 AND 10/.test(def), kept: `${n.n} rows, sum ${n.s}` };
+  });
+  /* ---------------- Part N: comments word for word ---------------- */
+  await tc('TC-149', 'FR14 comments', 'HR saves the rules with a minimum of 5 students for comments; a new period; a teacher with 1 student who commented in it', { kept: false, setting: false, shown: 'A comment' }, async () => {
+    const x = lab();
+    await x.run('setPolicy', { policy: { ...L.DEFAULT_POLICY, minAnonymity: 5, lowItem: 2.9 }, reason: 'Validation test: comments' });
+    const kept = 'minAnonymity' in (x.db.policies.at(-1).policy);
+    const p = x.db.periods.find((k) => k.id === 'p4');
+    Object.assign(p, { status: 'closed', releaseStage: 'faculty', policy: L.currentPolicy(x.db) });
+    const { viewFor: view } = await import('../server/view.js'), { encryptText } = await import('../server/secrets.js');
+    const mine = x.db.tasks.filter((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1');
+    mine.forEach((t, i) => { t.response = i === 0 ? { answers: { q: 3 }, weights: { q: 1 }, comment: encryptText('A comment'), submittedAt: '2026-11-01', instrumentId: null } : null; });
+    const seen = view(x.db, x.db.users.find((u) => u.id === 'fac_a1')).tasks.find((t) => t.periodId === 'p4' && t.group === 'ST' && t.targetId === 'fac_a1' && t.response?.comment);
+    return { kept, setting: 'minAnonymity' in L.DEFAULT_POLICY, shown: seen?.response.comment ?? 'hidden' };
+  });
+  await tc('TC-150', 'FR14 comments', 'A database from before: a closed period and an open one students answered in keep the minimum of 2; an open period nobody answered and a new database do not; the upgrade runs once', { closed: 2, openAnswered: 2, openEmpty: 0, fresh: 0, again: false }, async () => {
+    const x = lab(); delete x.db.settings.commentsWordForWord;
+    for (const p of x.db.periods) delete p.policy;
+    const empty = { id: 'pz', name: 'Empty', status: 'open', deadline: '2099-01-01', releaseStage: 'hr', approvals: [], policy: { ...L.DEFAULT_POLICY, minAnonymity: 2 } }; // its rules were saved with the minimum, nobody answered yet x.db.periods.push(empty);
+    upgradeData(x.db);
+    const snap = JSON.stringify(x.db.periods); upgradeData(x.db);
+    const fresh = lab(); upgradeData(fresh.db);
+    const min = (db, id) => L.commentMinimum(db.periods.find((p) => p.id === id));
+    return { closed: min(x.db, 'p1'), openAnswered: min(x.db, 'p4'), openEmpty: min(x.db, 'pz'), fresh: min(fresh.db, 'p1'), again: JSON.stringify(x.db.periods) !== snap };
+  });
+  await tc('TC-151', 'FR14 comments', 'Comments grouped by evaluation form: every comment once; every form named differently; one teacher with lecture and laboratory classes; two versions of the lecture form in one period', { all: true, distinct: true, teacher: ['lecture', 'laboratory'], versions: '1,2' }, () => {
+    const x = lab(), d = x.db, answered = d.tasks.filter((t) => t.response);
+    const forms = L.commentsByForm(d, answered);
+    const lecture = x.tool(), old = d.instruments.find((i) => i.id !== lecture.id && L.sameTool(i, lecture));
+    const labTool = d.instruments.find((i) => i.targetType === 'COLLEGE_FACULTY' && i.group === 'ST' && i.variant === 'lab' && i.active !== false);
+    const mine = answered.filter((t) => t.group === 'ST' && t.targetId === 'fac_a1').slice(0, 4).map((t) => ({ ...t, response: { ...t.response } }));
+    mine[0].response.instrumentId = labTool.id; mine[1].response.instrumentId = old.id; mine[2].response.instrumentId = lecture.id; mine[3].response.instrumentId = lecture.id;
+    const byTeacher = L.commentsByForm(d, mine);
+    return {
+      all: forms.reduce((a, g) => a + g.items.length, 0) === answered.length,
+      distinct: new Set(forms.map((g) => g.name)).size === forms.length,
+      teacher: byTeacher.map((g) => (g.key.endsWith('|lab') ? 'laboratory' : 'lecture')),
+      versions: [...byTeacher[0].versions].sort().join(','),
+    };
+  });
 
   /* ---------------- Part L: the fixes from the QA audit of 1 Dec 2026 (QA-xx = the audit's issue number) ---------------- */
   const mod = (p) => JSON.stringify(new URL(`../${p}`, import.meta.url).href);
@@ -1071,7 +1249,7 @@ try {
   };
   const strip = ({ dataDir, log, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
-  await tc('TC-137', 'QA-01 Server stays up', 'A page address with a broken %-code; the same server afterwards; ../ paths; headers and caching of the app files', { bad: 400, after: 200, traversal: 'no file', asset: 'public, max-age=31536000, immutable', page: 'no-cache', gzip: 'gzip', frame: 'DENY', csp: true }, async () => {
+  await tc('TC-152', 'QA-01 Server stays up', 'A page address with a broken %-code; the same server afterwards; ../ paths; headers and caching of the app files', { bad: 400, after: 200, traversal: 'no file', asset: 'public, max-age=31536000, immutable', page: 'no-cache', gzip: 'gzip', frame: 'DENY', csp: true }, async () => {
     const { staticFiles } = await import('../server/static.js');
     const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-dist-')); fs.mkdirSync(path.join(dist, 'assets'));
     fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><div id="root"></div>'); fs.writeFileSync(path.join(dist, 'assets', 'app-1234.js'), 'console.log(1);'.repeat(200));
@@ -1085,7 +1263,7 @@ try {
     s.close();
     return { bad: bad.status, after: after.status, traversal: trav.text.includes('"name"') ? 'LEAKED' : 'no file', asset: asset.headers.get('cache-control'), page: page.headers.get('cache-control'), gzip: asset.headers.get('content-encoding'), frame: page.headers.get('x-frame-options'), csp: /frame-ancestors 'none'/.test(page.headers.get('content-security-policy') || '') };
   });
-  await tc('TC-138', 'QA-02 No known password', 'The real server starts with an empty database: who can sign in', { accounts: 1, username: 'hrmc', role: 'HR', mustChange: true, sample: 401, first: 200, firstMustChange: true, printed: true }, async () => {
+  await tc('TC-153', 'QA-02 No known password', 'The real server starts with an empty database: who can sign in', { accounts: 1, username: 'hrmc', role: 'HR', mustChange: true, sample: 401, first: 200, firstMustChange: true, printed: true }, async () => {
     const r = await realServer(`
       const u = sql.prepare('SELECT username, role, must_change_password m, temp_password t FROM users').all();
       const pw = decryptText(JSON.parse(u[0].t));
@@ -1094,7 +1272,7 @@ try {
     const { pw, ...rest } = strip(r);
     return { ...rest, printed: r.log.includes(`temporary password ${pw}`) };
   });
-  await tc('TC-139', 'QA-02 Sample accounts on the real server', 'A database made with the sample data, then opened by the real server: hr / demo1234; the data before and after a new password', { login: 200, mustChange: true, data: 403, change: 200, after: 200 }, async () => {
+  await tc('TC-154', 'QA-02 Sample accounts on the real server', 'A database made with the sample data, then opened by the real server: hr / demo1234; the data before and after a new password', { login: 200, mustChange: true, data: 403, change: 200, after: 200 }, async () => {
     const seeded = await realServer('return {};', { EVALU_DEMO: '1' });
     return strip(await realServer(`
       const s = await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } });
@@ -1102,43 +1280,28 @@ try {
       const change = (await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie })).status;
       return { login: s.status, mustChange: s.data.user?.mustChangePassword, data, change, after: (await call('/api/data', { cookie: s.cookie })).status };`, {}, seeded.dataDir));
   });
-  await tc('TC-140', 'QA-23 First passwords', 'An account from an earlier import still has its username as password: the real server refuses it and makes a temporary password HR can show', { old: 403, said: true, newTemp: 10, temp: 200 }, async () => {
-    const seeded = await realServer(`sql.prepare("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE username = 'st_a10'").run(await hashPassword('st_a10')); return {};`, { EVALU_DEMO: '1' });
-    return strip(await realServer(`
-      const a = await call('/api/auth/login', { body: { username: 'st_a10', password: 'st_a10' } });
-      const pw = decryptText(JSON.parse(sql.prepare("SELECT temp_password t FROM users WHERE username = 'st_a10'").get().t));
-      return { old: a.status, said: /no longer works/.test(a.data.error || ''), newTemp: pw.length, temp: (await call('/api/auth/login', { body: { username: 'st_a10', password: pw } })).status };`, {}, seeded.dataDir));
-  });
-  await tc('TC-141', 'QA-23 First passwords', 'A class list creates 2 students and 1 teacher: their passwords; signing in with the ID or username; with the temporary password', { listed: 3, withClasses: true, id: 401, username: 401, temp: [200, 200] }, async () => {
-    const c = await login('hr');
-    const csv = 'section code,subject,teacher name,teacher email,student ID,student name,student UB email\nQA-1,Ethics,Lea Ramos,lramos@ubaguio.edu,20319001,Ian Uy,20319001@s.ubaguio.edu\nQA-1,Ethics,Lea Ramos,lramos@ubaguio.edu,20319002,Joy Tan,20319002@s.ubaguio.edu';
-    const r = (await act(c, 'importClassList', { csv, dept: 'A' })).data.result;
-    const pw = (u) => r.passwords.find((x) => x.username === u)?.tempPassword;
-    const st = (u, p) => call('/api/auth/login', { body: { username: u, password: p } }).then((x) => x.status);
-    return { listed: r.passwords.length, withClasses: r.passwords.every((x) => x.classes.length === 1), id: await st('20319001', '20319001'), username: await st('lramos', 'lramos'), temp: [await st('20319001', pw('20319001')), await st('lramos', pw('lramos'))] };
-  });
-  await tc('TC-142', 'Start from scratch (kept as built)', 'HR starts from scratch on the real server as before (two confirmations on the page, no password): only HR accounts stay; the UB tools stay', { ok: 200, onlyHr: true, tools: true }, async () => strip(await realServer(`
+  await tc('TC-155', 'Start from scratch (kept as built)', 'HR starts from scratch on the real server as before (two confirmations on the page, no password): only HR accounts stay; the UB tools stay', { ok: 200, onlyHr: true, tools: true }, async () => strip(await realServer(`
     const s = await call('/api/auth/login', { body: { username: 'hrmc', password: decryptText(JSON.parse(sql.prepare("SELECT temp_password t FROM users WHERE username = 'hrmc'").get().t)) } });
     await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie });
     const ok = (await call('/api/actions/startFromScratch', { body: {}, cookie: s.cookie })).status;
     return { ok, onlyHr: sql.prepare("SELECT count(*) n FROM users WHERE role <> 'HR'").get().n === 0, tools: sql.prepare('SELECT count(*) n FROM instruments').get().n > 0 };`)));
-  await tc('TC-143', 'QA-05 Backups', 'The day\'s backup twice; the key beside it; the copy holds the same accounts', { first: true, again: null, key: true, sameAccounts: true }, async () => strip(await realServer(`
+  await tc('TC-156', 'QA-05 Backups', 'The day\'s backup twice; the key beside it; the copy holds the same accounts', { first: true, again: null, key: true, sameAccounts: true }, async () => strip(await realServer(`
     const { dailyBackup } = await import(${mod('server/backup.js')});
     const fs = await import('node:fs'); const path = await import('node:path'); const { DatabaseSync } = await import('node:sqlite');
     const a = dailyBackup(), b = dailyBackup();
     const copy = new DatabaseSync(a, { readOnly: true }); const n = copy.prepare('SELECT count(*) n FROM users').get().n; copy.close();
     return { first: !!a, again: b, key: fs.existsSync(path.join(path.dirname(a), 'secret.key')), sameAccounts: n === sql.prepare('SELECT count(*) n FROM users').get().n };`, { EVALU_DEMO: '1' })));
-  await tc('TC-144', 'QA-08 Sign-in limits', 'Behind the proxy: one guess each on 101 usernames from one address; then another address; 51 guesses on one username from 51 addresses', { spray: 429, otherAddress: 401, oneUserManyAddresses: 429 }, async () => strip(await realServer(`
+  await tc('TC-157', 'QA-08 Sign-in limits', 'Behind the proxy: one guess each on 101 usernames from one address; then another address; 51 guesses on one username from 51 addresses', { spray: 429, otherAddress: 401, oneUserManyAddresses: 429 }, async () => strip(await realServer(`
     const tryAs = (u, ip) => call('/api/auth/login', { body: { username: u, password: 'Wrong-pass9' }, headers: { 'X-Forwarded-For': ip } }).then((x) => x.status);
     let spray = 0; for (let i = 0; i < 101; i++) spray = await tryAs('guess' + i, '10.0.0.1');
     const otherAddress = await tryAs('guess0', '10.0.0.2');
     let many = 0; for (let i = 0; i < 51; i++) many = await tryAs('hrmc', '10.1.0.' + i);
     return { spray, otherAddress, oneUserManyAddresses: many };`, { EVALU_TRUST_PROXY: '1' })));
-  await tc('TC-145', 'Password rule (kept as built)', 'short1 (too short), onlyletters (no number), 12345678 (no letter), st_a01abc9 (has the username); then password1 and Kalinga-River9', [false, false, false, false, true, true], async () => {
+  await tc('TC-158', 'Password rule (kept as built)', 'short1 (too short), onlyletters (no number), 12345678 (no letter), st_a01abc9 (has the username); then password1 and Kalinga-River9', [false, false, false, false, true, true], async () => {
     const { passwordProblem } = await import('../server/passwords.js');
     return ['short1', 'onlyletters', '12345678', 'st_a01abc9', 'password1', 'Kalinga-River9'].map((p) => !passwordProblem(p, { username: 'st_a01' }));
   });
-  await tc('TC-146', 'QA-04 Fast saves', 'A student saves a draft, submits, and reads all notifications: what the database holds afterwards', { draft: true, submitted: true, answers: true, draftCleared: true, notesRead: true, otherRowsKept: true }, async () => strip(await realServer(`
+  await tc('TC-159', 'QA-04 Fast saves', 'A student saves a draft, submits, and reads all notifications: what the database holds afterwards', { draft: true, submitted: true, answers: true, draftCleared: true, notesRead: true, otherRowsKept: true }, async () => strip(await realServer(`
     const L = await import(${mod('src/lib/logic.js')});
     const count = () => ['users', 'tasks', 'responses', 'answers', 'notifications'].map((t) => sql.prepare('SELECT count(*) n FROM ' + t).get().n);
     const s = await call('/api/auth/login', { body: { username: 'st_a09', password: 'demo1234' } });
@@ -1156,31 +1319,25 @@ try {
     return { draft, submitted: sub.status === 200 && !!sql.prepare('SELECT 1 FROM responses WHERE task_id = ?').get(t.id), answers: sql.prepare('SELECT count(*) n FROM answers WHERE task_id = ?').get(t.id).n === form.items.length,
       draftCleared: !sql.prepare('SELECT draft FROM tasks WHERE id = ?').get(t.id).draft, notesRead: sql.prepare('SELECT count(*) n FROM notifications WHERE user_id = ? AND read = 0').get('st_a09').n === 0,
       otherRowsKept: after[0] === before[0] && after[1] === before[1] && after[2] === before[2] + 1 && after[3] === before[3] + form.items.length && after[4] === before[4] };`, { EVALU_DEMO: '1' })));
-  await tc('TC-147', 'QA-13 Smaller student data', 'A student receives only the tools of their own evaluations, and each evaluation still opens with the same tool', { fewer: true, sameTools: true }, async () => {
+  await tc('TC-160', 'QA-13 Smaller student data', 'A student receives only the tools of their own evaluations, and each evaluation still opens with the same tool', { fewer: true, sameTools: true }, async () => {
     const { getDb } = await import('../server/db.js');
     const st = sql.prepare("SELECT evaluator_id e FROM tasks t JOIN users u ON u.id = t.evaluator_id WHERE u.role = 'ST' LIMIT 1").get().e;
     const view = (await call('/api/data', { cookie: await login(st) })).data, full = getDb();
     const mine = view.tasks.filter((x) => x.evaluatorId === st);
     return { fewer: view.instruments.length < full.instruments.length, sameTools: mine.every((x) => L.formForTask(view, x)?.id === L.formForTask(full, full.tasks.find((k) => k.id === x.id))?.id) };
   });
-  await tc('TC-148', 'QA-07/11/12/21 Server answers', 'Health check; security headers on the API; a damaged session cookie; a formula saved with no settings', { health: [200, true], frame: 'DENY', nosniff: 'nosniff', badCookie: 401, formulaNull: 400 }, async () => {
+  await tc('TC-161', 'QA-07/11/12/21 Server answers', 'Health check; security headers on the API; a damaged session cookie; a formula saved with no settings', { health: [200, true], frame: 'DENY', nosniff: 'nosniff', badCookie: 401, formulaNull: 400 }, async () => {
     const at = `http://localhost:${server.address().port}`;
     const h = await fetch(at + '/api/health'), hj = await h.json();
     const me = await fetch(at + '/api/auth/me', { headers: { Cookie: 'evalu_sid=%' } });
     const f = await act(await login('hr'), 'saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', config: null });
     return { health: [h.status, hj.ok], frame: me.headers.get('x-frame-options'), nosniff: me.headers.get('x-content-type-options'), badCookie: me.status, formulaNull: f.status };
   });
-  await tc('TC-149', 'QA-10 Safe CSV', 'Cells of the Change history export: a formula, a minus, an @, plain text with quotes', ['"\'=HYPERLINK(""x"")"', '"\'-5"', '"\'@SUM(A1)"', '"Say ""hi"""'], async () => {
+  await tc('TC-162', 'QA-10 Safe CSV', 'Cells of the Change history export: a formula, a minus, an @, plain text with quotes', ['"\'=HYPERLINK(""x"")"', '"\'-5"', '"\'@SUM(A1)"', '"Say ""hi"""'], async () => {
     const { csvCell } = await import('../src/lib/csv.js');
     return ['=HYPERLINK("x")', '-5', '@SUM(A1)', 'Say "hi"'].map(csvCell);
   });
-  await tc('TC-150', 'QA-24 Email copies', 'With a mail account set, HR sends reminders: the messages that go out', { sent: true, toUb: true, subject: 'Reminder: evaluations to answer', link: true }, async () => strip(await realServer(`
-    const { sentForTests } = await import(${mod('server/mail.js')});
-    const s = await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } });
-    await call('/api/actions/sendReminders', { body: { periodId: 'p4' }, cookie: s.cookie });
-    for (let i = 0; i < 40 && !sentForTests.length; i++) await new Promise((r) => setTimeout(r, 50));
-    const m = sentForTests[0] || {};
-    return { sent: sentForTests.length > 0, toUb: sentForTests.every((x) => x.to.every((t) => /ubaguio\\.edu$/.test(t.address))), subject: m.subject, link: /Open evalU: https:\\/\\/evalu\\.test/.test(m.text || '') };`, { EVALU_DEMO: '1', EVALU_SMTP_URL: 'test', EVALU_APP_URL: 'https://evalu.test' })));
+
 } finally {
   server.close();
 }

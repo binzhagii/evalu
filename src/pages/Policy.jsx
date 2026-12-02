@@ -2,12 +2,13 @@
 // Every change is a new version with a reason; a closed period keeps the version it was evaluated under.
 import { useState } from 'react';
 import { useApp } from '../lib/store';
-import { currentPolicy, fullPolicy, neededResponses, ruleWords, PARTICIPATION_RULES, bandTable, interpretation, DEFAULT_POLICY } from '../lib/logic';
+import { currentPolicy, fullPolicy, neededResponses, ruleWords, PARTICIPATION_RULES, bandTable, interpretation, DEFAULT_POLICY,
+  finalMax, convertScore, scaleText, CONVERSION_WORDS, SCALE_LOWEST, SCALE_HIGHEST } from '../lib/logic';
 import { Card, Select, Badge, Tabs, useTab, ask } from '../ui';
 
 const FIELD = {
-  participationRule: 'Participation rule', participationPercent: 'Participation %', participationMin: 'Minimum answers (no rule)', bands: 'What each rating means', lowItem: 'Low question line',
-  decimals: 'Decimal places', missingGroup: 'Missing evaluator group', minAnonymity: 'Minimum students for comments',
+  participationRule: 'Participation rule', participationPercent: 'Participation %', participationMin: 'Minimum answers (no rule)', scaleMax: 'Final rating scale', bands: 'What each rating means', lowItem: 'Low question line',
+  decimals: 'Decimal places', missingGroup: 'Missing evaluator group',
   approvalMode: 'VP approvals needed', approvalCount: 'Number of VPs', autoRelease: 'Release by itself after VP approval',
 };
 const show = (k, v) => {
@@ -17,6 +18,7 @@ const show = (k, v) => {
   if (k === 'approvalMode') return { all: 'every VP', any: 'any one VP', count: 'a set number' }[v] || v;
   if (k === 'autoRelease') return v ? 'yes' : 'no';
   if (k === 'participationPercent') return `${v}%`;
+  if (k === 'scaleMax') return scaleText(v);
   return String(v);
 };
 const diff = (a, b) => Object.keys(FIELD).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
@@ -31,10 +33,18 @@ export default function Policy() {
   const changed = diff(f, cur);
   const history = [...(db.policies || [])].reverse();
   const version = db.policies?.at(-1)?.version || 0;
+  const [base] = useState(version); // the version this page was opened on: saving checks nobody saved in between
   const examples = [10, 25, 40, 41];
   const tabs = [['part', 'Participation'], ['mean', 'Rating meanings'], ['release', 'Comments and release'], ['versions', 'Version history']];
   const [tab, setTab] = useTab(tabs, 'part');
-  const bandOk = f.bands[0] > f.bands[1] && f.bands[1] > f.bands[2];
+  const top = finalMax(f);
+  const bandOk = f.bands[0] > f.bands[1] && f.bands[1] > f.bands[2] && f.bands[0] <= top && f.lowItem <= top;
+  /** A new final scale: the meanings and the low question line are converted to it, for HR to check. */
+  const setScale = (m) => {
+    if (m === top) return;
+    const c = (x) => +convertScore(Number(x), top, m).toFixed(2);
+    setF({ ...f, scaleMax: m, bands: f.bands.map(c), lowItem: c(f.lowItem) });
+  };
   const closedKeeping = db.periods.filter((p) => p.status !== 'open').length;
   // an open period somebody already answered in keeps its rules
   const open = db.periods.filter((p) => p.status === 'open');
@@ -43,7 +53,7 @@ export default function Policy() {
 
   const save = async () => {
     if (!(await ask('Save a new policy version?', `${changed.map((k) => `${FIELD[k]}: ${show(k, cur[k])} → ${show(k, f[k])}`).join('\n')}\n\n${when.join('\n')}\nClosed periods (${closedKeeping}) keep the rules they were evaluated under.`, { ok: 'Save new version' }))) return;
-    const r = await act('setPolicy', { policy: f, reason });
+    const r = await act('setPolicy', { policy: f, reason, baseVersion: base });
     if (r) { setMsg(`Policy version ${r.version} saved. ${r.changed.length} rule(s) changed.${r.kept ? ' People already answered in the open period, so it keeps its rules; the change starts with the next period.' : ''}`); setReason(''); }
   };
 
@@ -70,29 +80,34 @@ export default function Policy() {
 
         </>}
         {tab === 'mean' && <>
+        <h4>Final rating scale</h4>
+        <div className="row">
+          <label className="inline">Final ratings go from 1 to <Select value={String(top)} onChange={(v) => setScale(Number(v))}>{Array.from({ length: SCALE_HIGHEST - SCALE_LOWEST + 1 }, (_, k) => SCALE_LOWEST + k).map((n) => <option key={n} value={n}>{n}{n === 4 ? ' (UB now)' : ''}</option>)}</Select></label>
+        </div>
+        <p className="muted small">Each tool has its own rating scale (Evaluation tools). When a tool's scale is different, its answers are converted to this one so that {CONVERSION_WORDS} (for example {top === 10 ? `3 of 4 (UB's tools) counts as ${convertScore(3, 4, top).toFixed(2)}` : `8 of 10 counts as ${convertScore(8, 10, top).toFixed(2)}`} of {top}). A tool with the same scale is not changed.</p>
+        {top !== finalMax(cur) && <div className="note warn small">The scale changes from {scaleText(finalMax(cur))} to {scaleText(top)}. The numbers below were converted to the new scale: <b>check them</b> before saving.</div>}
+
         <h4>What each rating means</h4>
         <div className="row">
           {['Outstanding', 'Satisfactory', 'Fair'].map((w, i) => (
-            <label key={w} className="inline">{w} from <input type="number" step="0.01" min="1" max="4" className="tiny" value={f.bands[i]} onChange={(e) => { const b = [...f.bands]; b[i] = Number(e.target.value); set('bands', b); }} /></label>
+            <label key={w} className="inline">{w} from <input type="number" step="0.01" min="1" max={top} className="tiny" value={f.bands[i]} onChange={(e) => { const b = [...f.bands]; b[i] = Number(e.target.value); set('bands', b); }} /></label>
           ))}
-          {!bandOk && <Badge kind="overdue">must go down: Outstanding &gt; Satisfactory &gt; Fair</Badge>}
+          {!bandOk && <Badge kind="overdue">must go down: Outstanding &gt; Satisfactory &gt; Fair, at most {top}</Badge>}
         </div>
         {bandOk && <table className="policy-ex"><tbody>{bandTable(f).map(([range, i]) => <tr key={range}><td>{range}</td><td>{interpretation([...f.bands, 1][i], false, f)}</td></tr>)}</tbody></table>}
 
         <h4>Low questions</h4>
         <div className="row">
-          <label className="inline">Flag questions averaging below <input type="number" step="0.01" min="1" max="4" className="tiny" value={f.lowItem} onChange={(e) => set('lowItem', Number(e.target.value))} /></label>
-          <span className="muted small">Starting value 3.00 (where Satisfactory begins). Flagged questions show in Analytics.</span>
+          <label className="inline">Flag questions averaging below <input type="number" step="0.01" min="1" max={top} className="tiny" value={f.lowItem} onChange={(e) => set('lowItem', Number(e.target.value))} /></label>
+          <span className="muted small">On the final scale. Starting value 3.00 of 4 (where Satisfactory begins). Flagged questions show in Analytics.</span>
         </div>
         <p className="muted small">Evaluator percentages and how the final rating is computed are set together under <b>Scoring &amp; calculation</b>.</p>
 
         </>}
         {tab === 'release' && <>
-        <h4>Confidentiality and release</h4>
-        <div className="row">
-          <label className="inline">Show students' comments about a teacher only when at least <input type="number" min="0" max="50" className="tiny" value={f.minAnonymity} onChange={(e) => set('minAnonymity', Number(e.target.value))} /> students answered</label>
-        </div>
-        <p className="muted small">With very few answers, a comment could be traced to one student, so it is hidden from the teacher, the dean and the VP. Students' submission times are never shown outside HR.</p>
+        <h4>Comments</h4>
+        <p className="muted small">Every comment is shown word for word in the person's results, however few students answered, and never with the name of who wrote it. Students' submission times are never shown outside HR. (Periods evaluated before this keep the minimum of students they had.)</p>
+        <h4>Release</h4>
         <div className="row">
           <label className="inline">VP approvals needed before release to faculty
             <Select value={f.approvalMode} onChange={(v) => set('approvalMode', v)}>

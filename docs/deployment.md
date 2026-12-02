@@ -64,7 +64,7 @@ count the visitor's address instead of the proxy's.
 | `EVALU_TRUST_PROXY=1` | Behind your own proxy only: sign-in limits use the visitor's address | off |
 | `EVALU_ADMIN`, `EVALU_ADMIN_EMAIL` | Username and email of the first HR account of a new database | `hrmc` |
 | `EVALU_SECRET` | The key that encrypts comments, instead of the `secret.key` file | the file |
-| `EVALU_SMTP_URL`, `EVALU_MAIL_FROM`, `EVALU_APP_URL` | Email copies of notices (see below) | off |
+| `EVALU_SMTP_HOST`, `EVALU_SMTP_PORT`, `EVALU_SMTP_USER`, `EVALU_SMTP_PASS`, `EVALU_SMTP_FROM`, `EVALU_APP_URL` | Emails (see below) | off |
 | `EVALU_DEMO=1` | Demo mode with the sample data. Never on a real server | off |
 
 ## Backups
@@ -89,15 +89,20 @@ Practise this once before the first real period, on a copy of the server.
 
 ## Email (optional)
 
-With `EVALU_SMTP_URL` set, every notice evalU shows (reminders, participation alerts, results released, development
-plans) is also emailed to the person's UB address. Without it, notices stay inside evalU.
+With a mail account set, evalU emails each person at their UB address: their account (username and first password),
+a password reset, and a copy of every notice (reminders, participation alerts, results released). Without it, the
+emails wait in the outbox (People & sign-in → Emails) and notices stay inside evalU.
 
-- Example for a Google Workspace account: `smtps://hrmc%40ubaguio.edu:APP-PASSWORD@smtp.gmail.com:465` (an *app
-  password*, not the normal password; `%40` stands for `@`).
-- `EVALU_MAIL_FROM` is the sender people see, for example `evalU <hrmc@ubaguio.edu>`.
-- `EVALU_APP_URL` (for example `https://evalu.ubaguio.edu`) is added under each message as the link to open.
-- Mail goes out a few at a time after each change; failures are written to the log and never stop evalU.
-  Google Workspace sends about 2,000 messages a day per account, so a reminder to every student can take more than a day.
+| Setting | Example |
+| --- | --- |
+| `EVALU_SMTP_HOST` | `smtp.gmail.com` (or the UB mail server) |
+| `EVALU_SMTP_PORT` | `465` (default) or `587` |
+| `EVALU_SMTP_USER` / `EVALU_SMTP_PASS` | the sending account and its password (for Google: an *app password*) |
+| `EVALU_SMTP_FROM` | `evalU UB HRMC <hrmc@ubaguio.edu>` (default: the user) |
+| `EVALU_APP_URL` | `https://evalu.ubaguio.edu`, put in every email as the link to open |
+
+Emails go out within a minute, at most 40 a minute. Failures are retried and shown to HR in the outbox; they never stop
+evalU. Google Workspace sends about 2,000 messages a day per account, so a reminder to every student can take more than a day.
 
 ## Logs and monitoring
 

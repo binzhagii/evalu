@@ -1,22 +1,21 @@
-// Sign-in: password check, session cookie, failed-attempt limits.
+// Sign-in: password check, session cookie, a growing wait after wrong tries.
 // Users and sessions are stored in the database (server/db.js).
 import { randomBytes } from 'node:crypto';
 import { isInstitutionalEmail, INSTITUTION_DOMAIN } from '../src/lib/logic.js';
 import { DEMO_PASSWORD } from '../src/lib/seed.js';
 import { findUserByUsername, findUserByEmail, addAudit, findUserById, createSession, findSession, deleteSession, deleteExpiredSessions, getDb, save } from './db.js';
-import { verifyPassword, hashPassword, sha256, encryptText } from './secrets.js';
+import { verifyPassword, hashPassword, sha256 } from './secrets.js';
 import { send, readJson, parseCookies } from './http.js';
 import { DEMO, TRUST_PROXY } from './config.js';
 import { oneAtATime } from './queue.js';
-import { tempPassword } from './passwords.js';
 
 const COOKIE = 'evalu_sid';
 const SESSION_MS = 8 * 60 * 60 * 1000; // 8 hours
-const WINDOW_MS = 15 * 60 * 1000;      // failed attempts are counted per 15 minutes:
-const MAX_PER_USER_IP = 5;             //   5 for one username from one address,
-const MAX_USERS_PER_IP = 100;          //   100 different usernames from one address (stops guessing many accounts; high,
-                                       //   because a whole campus may share one internet address),
-const MAX_PER_USER = 50;               //   50 for one username from all addresses (stops guessing from many places)
+const FREE_TRIES = 5;                 // wrong tries without waiting; then 1 s, 2 s, 4 s ... up to 30 s
+const MAX_WAIT_S = 30;
+const FORGET_MS = 15 * 60 * 1000;     // a quiet quarter of an hour starts over
+const MAX_USERS_PER_ADDRESS = 100;    // QA-08: different usernames tried wrongly from one address in 15 minutes
+                                      // (guessing many accounts); high, because a campus may share one address
 
 // The browser only ever holds the random token; the database stores its SHA-256 hash.
 function sessionCookie(value, maxAgeSec) {
@@ -50,28 +49,36 @@ export function clientIp(req) {
   return req.socket.remoteAddress || '';
 }
 
-// failed attempts (memory is fine: it only needs to last 15 minutes)
-const fails = new Map(); // key -> { count, first }
-function countOf(key) {
+// Wrong tries, per computer + username and per username (from any computer). Memory is enough: it lasts 15 minutes.
+const fails = new Map(); // key -> { count, last }
+/** Seconds to wait after this many wrong tries: none for the first 5, then 1, 2, 4, 8, 16, 30, 30... */
+export const waitAfter = (count) => (count < FREE_TRIES ? 0 : Math.min(MAX_WAIT_S, 2 ** (count - FREE_TRIES)));
+function waitFor(key, now = Date.now()) {
   const f = fails.get(key);
-  if (!f) return { count: 0, left: 0 };
-  const left = f.first + WINDOW_MS - Date.now();
-  if (left <= 0) { fails.delete(key); return { count: 0, left: 0 }; }
-  return { count: f.count, left };
+  if (!f) return 0;
+  if (now - f.last > FORGET_MS) { fails.delete(key); return 0; }
+  return Math.max(0, f.last + waitAfter(f.count) * 1000 - now);
 }
-function lockedFor(keys) {
-  let wait = 0;
-  for (const [key, max] of keys) { const c = countOf(key); if (c.count >= max) wait = Math.max(wait, c.left); }
-  return wait;
+function recordFail(key, now = Date.now()) {
+  const f = fails.get(key);
+  if (!f || now - f.last > FORGET_MS) fails.set(key, { count: 1, last: now });
+  else { f.count++; f.last = now; }
+  if (fails.size > 20000) for (const [k, x] of fails) if (now - x.last > FORGET_MS) fails.delete(k);
 }
-function recordFail(keys, username) {
-  for (const [key] of keys) {
-    const f = fails.get(key);
-    if (!f || f.first + WINDOW_MS < Date.now()) fails.set(key, { count: 1, first: Date.now(), users: new Set([username]) });
-    else if (key.startsWith('i|')) { f.users.add(username); f.count = f.users.size; } // per address: different usernames
-    else f.count++;
-  }
-  if (fails.size > 50000) for (const k of [...fails.keys()].slice(0, 10000)) fails.delete(k); // keep memory bounded
+// QA-08: one address trying many different usernames (password guessing across accounts) is stopped for 15 minutes
+const spread = new Map(); // address -> { users: Set, first }
+function addressBlockedFor(ip, now = Date.now()) {
+  const s = spread.get(ip);
+  if (!s) return 0;
+  const left = s.first + FORGET_MS - now;
+  if (left <= 0) { spread.delete(ip); return 0; }
+  return s.users.size >= MAX_USERS_PER_ADDRESS ? left : 0;
+}
+function recordSpread(ip, username, now = Date.now()) {
+  const s = spread.get(ip);
+  if (!s || s.first + FORGET_MS < now) spread.set(ip, { users: new Set([username]), first: now });
+  else s.users.add(username);
+  if (spread.size > 20000) for (const [k, x] of spread) if (x.first + FORGET_MS < now) spread.delete(k);
 }
 
 const DUMMY_HASH = await hashPassword(randomBytes(16).toString('hex'));
@@ -102,34 +109,36 @@ export async function handleAuthRoute(req, res, route) {
     }
 
     const ip = clientIp(req);
-    const keys = [[`ui|${ip}|${username}`, MAX_PER_USER_IP], [`i|${ip}`, MAX_USERS_PER_IP], [`u|${username}`, MAX_PER_USER]];
-    const wait = lockedFor(keys);
+    const blocked = addressBlockedFor(ip);
+    if (blocked) {
+      const mins = Math.ceil(blocked / 60000);
+      send(res, 429, { error: `Too many wrong sign-ins from this network. Try again in ${mins} minute${mins > 1 ? 's' : ''}.`, wait: Math.ceil(blocked / 1000) }, { 'Retry-After': String(Math.ceil(blocked / 1000)) });
+      return true;
+    }
+    const keys = [`${ip}|${username}`, `*|${username}`];
+    const wait = Math.max(...keys.map((k) => waitFor(k)));
     if (wait) {
-      const mins = Math.ceil(wait / 60000);
-      send(res, 429, { error: `Too many failed attempts. Try again in ${mins} minute${mins > 1 ? 's' : ''}.` }, { 'Retry-After': String(Math.ceil(wait / 1000)) });
+      const s = Math.ceil(wait / 1000);
+      send(res, 429, { error: `Too many wrong tries. Wait ${s} second${s > 1 ? 's' : ''}, then try again.`, wait: s }, { 'Retry-After': String(s) });
       return true;
     }
 
     const user = username.includes('@') ? findUserByEmail(username) : findUserByUsername(username);
     // Check a dummy hash when the user doesn't exist, so response time doesn't reveal valid usernames.
     const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
-    if (!user || !ok) { recordFail(keys, username); send(res, 401, { error: 'Incorrect email/username or password.' }); return true; }
+    if (!user || !ok) {
+      for (const k of keys) recordFail(k);
+      recordSpread(ip, username);
+      const next = waitAfter(fails.get(keys[0]).count);
+      send(res, 401, { error: `Incorrect email/username or password.${next ? ` Wait ${next} second${next > 1 ? 's' : ''} before the next try.` : ''}`, wait: next });
+      return true;
+    }
     if (!user.active) { send(res, 403, { error: 'This account is deactivated. Please contact the HRMC office.' }); return true; }
 
-    if (!DEMO) {
-      // QA-23: earlier versions gave imported accounts their username (student ID) as first password, which others
-      // can guess. That password no longer works: a new temporary password is made, which HR can show and hand out.
-      if (user.must_change_password && password.toLowerCase() === String(user.username).toLowerCase()) {
-        await updateAccount(user.id, async (u) => { const pw = tempPassword(); u.passwordHash = await hashPassword(pw); u.tempPassword = encryptText(pw); u.mustChangePassword = true; });
-        addAudit({ id: user.id, name: user.name }, 'signInRefused', 'first password (the username) replaced by a temporary password');
-        send(res, 403, { error: 'For your safety, your ID no longer works as a first password. Ask the HRMC office for your temporary password.' });
-        return true;
-      }
-      // QA-02: the published sample password must be replaced at once on the real server
-      if (password === DEMO_PASSWORD && !user.must_change_password) await updateAccount(user.id, (u) => { u.mustChangePassword = true; });
-    }
+    // QA-02: on the real server (not demo mode) the published sample password must be replaced at once
+    if (!DEMO && password === DEMO_PASSWORD && !user.must_change_password) await updateAccount(user.id, (u) => { u.mustChangePassword = true; });
 
-    for (const [key] of keys.slice(0, 1)) fails.delete(key);
+    for (const k of keys) fails.delete(k);
     deleteExpiredSessions();
     const token = randomBytes(32).toString('base64url');
     createSession(sha256(token), user.id, Date.now() + SESSION_MS);

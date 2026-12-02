@@ -11,7 +11,6 @@ const classTypesFor = (teacher) => (teacher?.position === 'ci'
   ? [['', 'Clinical area (hospital, community clinic)'], ['skills', CLASS_TYPES.skills]]
   : Object.entries(CLASS_TYPES).filter(([k]) => k !== 'skills'));
 import { QrButton } from './ClassQr';
-import { SignInSlips } from './SignInSlips';
 import { csvCell } from '../lib/csv';
 import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge } from '../ui';
 
@@ -359,7 +358,7 @@ function NotEvaluated({ list, past }) {
   const save = async () => {
     setMsg('');
     if (!(await ask('Save the list of words?', `${lines.length ? lines.join('\n\n') : 'No class of this semester changes.'}\n\nClasses of earlier semesters stay as they were.`, { ok: 'Save' }))) return;
-    if (await act('setExemptWords', { words })) setMsg('Saved.');
+    if (await act('setExemptWords', { words, base: saved })) setMsg('Saved.');
   };
   const { rows, bar } = usePages(list, '', 10);
   return (
@@ -477,8 +476,7 @@ export function Classes() {
             {out.newClasses?.length > 0 && <div className="small muted">New classes: {out.newClasses.join('; ')}</div>}
           </div>
         )}
-        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' Each new account has a temporary password (below); people choose their own at the first sign-in.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {out.errorCount} row(s) skipped:<ul>{out.errors.map((e, i) => <li key={i}>{e}</li>)}</ul></>}</div>}
-        {out && !out.preview && <SignInSlips list={out.passwords} />}
+        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' New students sign in with their UB email and their student ID as the password; new teachers with their UB email and the part before the @.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {out.errorCount} row(s) skipped:<ul>{out.errors.map((e, i) => <li key={i}>{e}</li>)}</ul></>}</div>}
       </Card>}
       {tab === 'classes' && <Card title={`Classes of ${term === '__none' ? 'no semester' : termLabel(term)} (${listed.length}${listed.length !== ofTerm.length ? ` of ${ofTerm.length}` : ''})`} actions={<><button disabled={term === '__none'} onClick={() => { setMsg(''); setAdding(true); }}>+ Add a class</button><QrButton sections={listed.filter((x) => !isExemptSection(x) && !x.replaced)} label="QR codes for these classes" /></>}>
         <div className="row">
@@ -611,7 +609,7 @@ const AUDIT_LABEL = {
   setGroupWeight: 'Changed a weight', closePeriod: 'Closed a period', reopenPeriod: 'Reopened a period', createPeriod: 'Created a period',
   submitEvaluation: 'Submitted an evaluation', recordResultRequest: 'Released results through a dean', signIn: 'Signed in', signOut: 'Signed out',
   automaticReminders: 'Automatic reminders', resetData: 'Reset all data', showTempPassword: 'Viewed a temporary password',
-  setPolicy: 'Changed the evaluation policy', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
+  setPolicy: 'Changed the evaluation policy', firstPasswordList: 'Downloaded first passwords', resendAccountEmail: 'Sent an account email again', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
 };
 export function AuditLog() {
   const { user } = useApp();

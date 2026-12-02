@@ -57,14 +57,16 @@ function Login() {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(error);
   const [show, setShow] = useState(false); const [busy, setBusy] = useState(false); const [caps, setCaps] = useState(false);
   const [welcome, setWelcome] = useState(''); // signed in: "Welcome, <name>" shows for a moment, then evalU opens
+  const [wait, setWait] = useState(0); // seconds before the next try (after 5 wrong ones)
+  useEffect(() => { if (!wait) return; const t = setTimeout(() => setWait((s) => Math.max(0, s - 1)), 1000); return () => clearTimeout(t); }, [wait]);
   const go = async (e) => {
     e.preventDefault();
-    if (busy || welcome) return;
+    if (busy || welcome || wait) return;
     if (!u.trim() || !p) { setErr('Enter your UB email and password.'); return; }
     setBusy(true); setErr('');
     const r = await login(u.trim(), p);
     setBusy(false);
-    if (!r.ok) { setErr(r.error); return; }
+    if (!r.ok) { setErr(r.error); setWait(r.wait || 0); return; }
     setWelcome(r.user.name.replace(/ \(Sample\)/, ''));
     setTimeout(r.enter, reduceMotion() ? 0 : 900);
   };
@@ -105,8 +107,8 @@ function Login() {
             {caps && <small className="caps">Caps Lock is on</small>}
           </label>
           {err && <div className="login-err" role="alert"><Icon name="alert" size={16} />{err}</div>}
-          <button type="submit" className="login-submit" disabled={busy || !!welcome}>
-            {welcome ? <><Icon name="check" size={18} /> Signed in</> : busy ? <><span className="btn-spin" aria-hidden="true" />Signing in…</> : <>Log in <Icon name="arrow" size={18} /></>}
+          <button type="submit" className="login-submit" disabled={busy || !!welcome || wait > 0}>
+            {welcome ? <><Icon name="check" size={18} /> Signed in</> : wait > 0 ? <>Wait {wait} s</> : busy ? <><span className="btn-spin" aria-hidden="true" />Signing in…</> : <>Log in <Icon name="arrow" size={18} /></>}
           </button>
           <p className="lc-foot">Trouble signing in? Contact the HRMC office.</p>
         </form>

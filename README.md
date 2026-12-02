@@ -70,7 +70,21 @@ npm run build
 npm start
 ```
 
-Then open **http://localhost:3000**. To use a different port, set `PORT`, for example `PORT=8080 npm start` (in PowerShell: `$env:PORT=8080; npm start`).
+Then open **http://localhost:3000**. To use a different port, set `PORT`, for example `PORT=8080 npm start` (in PowerShell: `$env:PORT=8080; npm start`). Phones on the same Wi-Fi open it at this computer's address, for example http://192.168.1.15:3000 (`npm run dev` works only on this computer).
+
+### Sending emails
+
+Every notification is also emailed to the person's UB email, and every new account gets an email with its username and first password. Without these settings nothing is sent: the emails wait under **People & sign-in → Emails**.
+
+| Setting | Example |
+| --- | --- |
+| `EVALU_SMTP_HOST` | `smtp.gmail.com` (or the UB mail server) |
+| `EVALU_SMTP_PORT` | `465` (default) or `587` |
+| `EVALU_SMTP_USER` / `EVALU_SMTP_PASS` | the sending account and its password (for Google: an *app password*) |
+| `EVALU_SMTP_FROM` | `evalU UB HRMC <hrmc@ubaguio.edu>` (default: the user) |
+| `EVALU_APP_URL` | the address people open evalU at, put in every email |
+
+In PowerShell: `$env:EVALU_SMTP_HOST="smtp.gmail.com"; $env:EVALU_SMTP_USER="..."; $env:EVALU_SMTP_PASS="..."; npm start`. Emails go out within a minute, at most 40 a minute. A notification older than 3 days is not sent any more, and an account email is not sent once the person has signed in.
 
 The real server is **not** in demo mode, so nobody can sign in with a password from this README:
 
@@ -100,7 +114,9 @@ Sign in with your **official UB email** (`…@ubaguio.edu`; students `…@s.ubag
 
 There is **no sign-up page**. What you can see depends on your role, so only HR can create accounts (see [Accounts](#accounts-1)).
 
-If you type the wrong password 5 times, that username is blocked for 15 minutes.
+**First password.** A new account's first password is the person's **ID**: the student number for students, the username for staff (for example `jdelacruz`). At the first sign-in evalU asks them to **create their own password** before anything else; it can't be their ID.
+
+**Wrong passwords.** The first 5 wrong tries don't wait. Then each try waits a little longer: 1, 2, 4, 8, 16 and at most 30 seconds. The sign-in button counts down. A correct sign-in, or 15 quiet minutes, starts over.
 
 ---
 
@@ -150,8 +166,8 @@ section code,subject,teacher name,teacher email,student ID,student name,student 
 - Importing a newer list adds the new students and lists the ones who **dropped**, so you can remove them. Students of other departments can be in a class.
 - A new student gets the `student department` of the file. Without it, they get the department of their teacher: after **Check file**, HR can choose another one per section. If their classes later say otherwise, evalU asks HR to confirm (**Needs you** and **Class lists**).
 - evalU suggests the **type of class** (laboratory, clinical) from the subject names.
-- **Students without an account get one automatically**, with a random **temporary password** (an ID could be guessed by classmates). After the import, click **Print sign-in slips** and hand them out, for example with the class QR codes; each person chooses their own password at the first sign-in. HR can look a temporary password up again under People & sign-in. Students who already have an account are just added to the class, so the same student in two classes is created once.
-- **Teachers without an account get one too**, as Faculty in the chosen department, with a temporary password on a sign-in slip.
+- **Students without an account get one automatically.** Their first password is their **student ID**, and they must change it at the first sign-in. Students who already have an account are just added to the class, so the same student in two classes is created once.
+- **Teachers without an account get one too**, as Faculty in the chosen department. Their first password is the part of their email before the @ (for example `jdelacruz`).
 - Rows with a problem (for example a non-UB email, or a student from another department) are listed and skipped.
 - An example file with 1 teacher and 6 students in 2 classes is in [samples/class-list-example.csv](samples/class-list-example.csv). Import it with **School of Information Technology (SIT)** chosen.
 
@@ -163,6 +179,7 @@ You can also add a section by hand.
 
 #### Forms
 - **UB's own evaluation tools** are built in (from the Word, Excel and PDF files in `templates and for printing pdf/`), with the same categories, weights and questions. They use UB's **4-point scale**: 4 Extensively demonstrated, 3 Adequately demonstrated, 2 Fairly demonstrated, 1 Not demonstrated (non-teaching: 4 Excellent, 3 Good, 2 Fair, 1 Poor). "Points" items on the Dean's tools (outreach, linkages, seminars, research) show their own words for each rating.
+- **Rating scales**: HR can give a tool another scale in its draft (**Rating scale → Change**): the highest rating from 2 to 10 (the lowest is always 1) and a word for each rating (the lowest and highest are needed). A version people answered keeps its scale. Final ratings have their own scale under **Evaluation rules → Rating meanings** (1 to 4 to start); changing it converts the meanings and the low question line for HR to check, and an open period somebody already answered in keeps its scale.
   | Tool | Used for |
   | --- | --- |
   | Faculty by the Students (Lecture) / Grade 4-12 | students of college / Basic Ed classes |
@@ -185,11 +202,13 @@ This is the single HR page for both evaluator percentages and the final-score me
 
 #### Accounts
 - **Import staff from a file**: deans, chairs, principals, office heads and staff (name, UB email, position, department or office).
-- **Add account**: enter a username, full name, role, position and department (students also choose their classes). The app shows a **temporary password once**, so write it down and give it to the person privately.
+- **Add account**: enter a username, full name, role, position and department (students also choose their classes). The first password is the username (their ID); an email with it goes to their UB email.
+- **Only not signed in yet**: who still has their first password. **Send account email** sends it again; **Download for mail merge** gives a file with everyone's first password, for a mail merge or printed slips (recorded in Change history). **Show first password** shows one.
+- **Emails**: whether sending is set up, and the emails waiting, sent or failed. Reminders to students are only counted, so who has not answered stays private.
 - **Evaluator groups** are under **Scoring & calculation**: add, rename, change the members, and delete (a group used before is archived, so old results stay). The percentages must total 100%. System access roles such as HR and VP remain fixed.
 - **Departments & offices** (its own page): open one to see its people, its classes and its settings (rename, type, deactivate, move everyone to another one, delete). Changing the type first shows what it does: who would be rated differently, the formula now and then, and the raters that would be missing. A department where a group of the formula has nobody (for example no Program Chair) gets a warning. An **Office** (for example the Registrar) has a head and staff who evaluate each other. A closed period remembers the department and category each person had, so moving somebody later never changes a released rating; its results stay with the dean of that department.
 - **Edit**: change someone's name, role, department or classes.
-- **Reset password**: gives the person a new temporary password and signs them out everywhere.
+- **Reset password**: the password becomes their ID again (they must create a new one at the next sign-in), an email tells them, and they are signed out everywhere.
 - **Deactivate**: the person can't sign in any more and gets no new tasks. Their past evaluations stay in the reports. **Reactivate** undoes this.
 - Use the search box, the role filter and *Show deactivated* to find people.
 
@@ -198,8 +217,8 @@ This is the single HR page for both evaluator percentages and the final-score me
 - **Analytics**: **key findings** with possible actions, trends over time, **rating distribution**, **participation** by department, department comparison, **strengths and weaknesses by category**, **evaluator agreement**, **compare two periods** (per-person change, with a warning when the periods used different rules, weights or form versions), and **item-level results** that flag items below the policy cutoff (3.00 by default) and items that stay low across periods. Each card has a "Where this comes from" note (data, formula, limits).
 - **Scoring & calculation** (HR) / **Formula approvals** (VP): one page for evaluator percentages and the final-rating method. HR gives every category its own percentages, and configures evaluator groups, aggregation, missing-group handling, minimum groups, student participation, per-group score transformations, rounding, effective dates and department-only formulas, then previews and tests the result. The engine runs a formula stored as data, so evalU does not depend on one institutional formula. Methods are versioned plug-in modules (`src/lib/methods/`): weighted average, simple average, geometric mean, harmonic mean or a safe custom expression; adding a fundamentally new method still requires a developer to add a module, while a changed algorithm gets a new immutable method version. Each formula and computed result stores both its policy-formula version and algorithm version, so an implementation update cannot silently change historical calculations. Formula versions go draft → VP approval → activation → archived; approved versions never change, each period keeps its version, and closing a period stores every result with its formula version, parameters, approval and breakdown. "Check old ratings" recomputes every stored result with its own versions. Every result shows "How this rating was computed".
 - **QR code per class** (Class lists for HR, My results for teachers): a printable card; students scan it in class and, after signing in, that class's evaluation opens directly.
-- **Comment analysis**: comments are tagged positive / negative / mixed / neutral, marked as suggestions, and sorted by topic, with summaries in Reports and Analytics. Built-in English and Filipino word lists; nothing leaves evalU.
-- **Evaluation rules**: the participation rule (more than / at least a percentage, or no rule with a minimum number of answers), rating bands, rounding, low-item cutoff, missing-group rule, minimum students before comments are shown, and how many VPs must approve. Every change needs a reason and is kept as a version; a period keeps its rules once somebody answered in it, so a change then starts with the next period.
+- **Comments by topic**: each comment shows the topics it mentions (clarity, feedback and grading, punctuality, preparation, approachability, pace, activities, language, professional growth), found by built-in English and Filipino word lists; nothing leaves evalU. **All comments** lists the evaluation forms with their number of comments; **Read** opens a form's comments in a table by the person evaluated, with filters for department, topic and words. evalU does not tag comments as positive or negative: word lists can't tell sarcasm ("magaling talaga magturo para bumagsak"), so a complaint could look like praise.
+- **Evaluation rules**: the participation rule (more than / at least a percentage, or no rule with a minimum number of answers), rating bands, rounding, low-item cutoff, missing-group rule, and how many VPs must approve. Comments are always shown word for word, without names, however few students answered (periods evaluated before this keep the minimum they had). Every change needs a reason and is kept as a version; a period keeps its rules once somebody answered in it, so a change then starts with the next period.
 - **Audit log**: before → after values for rule changes, a SHA-256 hash chain with **Check for tampering**, and **Download for Excel** (CSV).
 - **How sure the results are**: every final rating shows its 95% margin of error (Student's t, with the finite population correction for the class size; 0 when everyone answered), a confidence level, and a warning when the range crosses a band limit (e.g. "could be Satisfactory or Outstanding"). Analytics shows the reliability of each form (Cronbach's alpha).
 - **Participation forecast (early warning)**: from each class's answering pace since the period opened, evalU predicts whether it will reach half + 1 by the deadline (reached / on track / at risk) on Progress, the Overview and the teacher's My results, and warns the teacher, the department heads and HR once a day while a class is at risk.
@@ -291,7 +310,7 @@ To start over afterwards, sign in as HR and click **Reset simulated data** under
 
 ## How scores are calculated
 
-1. Each evaluation gets a weighted average of its ratings (1–4), using the form's category and item weights.
+1. Each evaluation gets a weighted average of its ratings, using the form's category and item weights. When the tool's scale is not the final scale, the average is converted so that the lowest rating stays the lowest and the highest stays the highest (8 of 10 = 3.33 of 4). A tool on the final scale (UB's tools: 1 to 4) is not changed.
 2. **Students**: a class counts only if it reached the **participation rule**: more than 50% of the class to start with (26 of 50, the same as half plus one). HR can change the percentage, use "at least", or remove the rule (Evaluation rules). Qualifying classes are averaged. Several program chairs are averaged too.
 3. The groups (Students, Dean, Program Chair…) are combined with the **rating formula** in force for that period (set by HR under Scoring & calculation; no formula is built into the program).
 4. If a group has **no valid result**, its weight is **removed from the denominator** (no dean → computed over 60%).
@@ -319,9 +338,9 @@ If it doesn't load, Windows Firewall may be blocking it: allow Node.js on privat
 | `npm` or `node` is not recognized | Install Node.js 24+ and open a new terminal. |
 | Error about `node:sqlite` | Your Node is too old. Install Node 24 or newer. |
 | "Port 5173 is in use" | The app is already running in another terminal. Close it, or use the address Vite prints. |
-| "Too many failed attempts" when signing in | Wait 15 minutes, or restart the app (the lockout is kept in memory). |
+| "Too many wrong tries" when signing in | Wait the seconds shown (at most 30). |
+| "Too many wrong sign-ins from this network" | Many different accounts were tried wrongly from one address; wait 15 minutes. |
 | Forgot a password | Ask HR to use **Reset password**. If nobody in HR can sign in, run `npm run reset-hr -- <HR username>` on the server. With sample data you can also delete `server/data/` to start fresh. |
-| "Your ID no longer works as a first password" | Ask HR for your temporary password (People & sign-in → Temp. password). |
 | Want brand-new sample data | Stop the app, delete the `server/data/` folder, and start it again. |
 | Changes to `server/` files don't apply | Stop the app (`Ctrl + C`) and run `npm run dev` again. |
 
@@ -355,7 +374,7 @@ Requirements from Chapter 3, Tables 8 and 9.
 | FR20 | Log who viewed, changed or released each result | HR → Audit log |
 | FR21 | Keep history; hold results imported from 2022 | Reports → Earlier records (import); My results |
 | NFR1 | Works directly on mobile phones | Phone layout, no redirects |
-| NFR2 | Simple forms | One question per row, 4-point buttons (4 → 1, like the paper tools), save and continue later |
+| NFR2 | Simple forms | One question per row, one button per rating (4 → 1 like the paper tools, or the tool's own scale up to 10), save and continue later |
 | NFR3 | Correct weighted ratings | Automated tests (`npm test`) check the rules |
 | NFR4 | 20,000 students without lag | Not tested at that scale (outside the study's scope, Chapter 2) |
 | NFR5 | Faculty never see which student rated them | Evaluator names removed by the server |
@@ -426,7 +445,9 @@ Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_student
 ### Security
 
 - Passwords are stored only as salted scrypt hashes. Sessions use an `HttpOnly`, `SameSite=Strict` cookie (8 hours; `Secure` when `NODE_ENV=production`), and only a hash of the session token is stored.
-- Failed sign-ins are limited per 15 minutes: 5 for one username from one address, 100 different usernames from one address (high, because a campus may share one internet address), 50 for one username from all addresses. Behind your own proxy set `EVALU_TRUST_PROXY=1` so the limits use the visitor's address.
+- After 5 wrong passwords for a username (from one computer, or from any), each try waits longer: 1, 2, 4, 8, 16, then 30 seconds. A correct sign-in or 15 quiet minutes clear it. One address that tries 100 different usernames wrongly within 15 minutes (guessing across accounts) is stopped for 15 minutes; behind your own proxy set `EVALU_TRUST_PROXY=1` so this uses the visitor's address.
+- New accounts start with their ID as the password and must replace it before doing anything else.
+- Results are never released past the VPs when no VP account is active. A rule, formula draft or list of excluded words that someone else saved after you opened the page is not overwritten: you are asked to reload.
 - Every reply carries security headers (Content-Security-Policy, X-Frame-Options, nosniff, Referrer-Policy; HSTS with `NODE_ENV=production`).
 - Every action checks the user's role on the server. Students and staff can only answer their own tasks; only HR can manage periods, assignments, forms, weights and accounts.
 - Each role receives only what it may see. Students see only their own tasks; faculty see their own results only after release, without evaluator names or comments; VPs see released periods only, without evaluator names.
