@@ -36,8 +36,8 @@ const columnFor = (type, g, db) => (type === 'DEAN' && g === 'CHAIR' ? "PROGRAM 
 const BY = { ST: 'STUDENTS', DEAN: 'DEAN', CHAIR: 'AP/PC/SH', PRIN: 'PRINCIPAL', APRIN: 'AP/PC/SH', SHEAD: 'AP/PC/SH', FAC: 'FACULTY', SEC: 'SECRETARY', NTPHEAD: 'HEAD OF OFFICE', NTPSTAFF: 'OFFICE STAFF' };
 const byFor = (type, g, db) => (type === 'DEAN' && g === 'CHAIR' ? 'PROGRAM CHAIRS' : type === 'CI' && g === 'DEAN' ? 'DEAN/PC' : BY[g] || groupName(db, g)?.toUpperCase());
 const isNtp = (type) => String(type).startsWith('NTP');
-const TITLE = { COLLEGE_FACULTY: 'Faculty', BASICED_TEACHER: 'Faculty', CI: 'Faculty', DEAN: 'Dean / Principal', NTP_STAFF: 'Personnel', NTP_HEAD: 'Personnel' };
-const PERSON = { COLLEGE_FACULTY: 'Instructor', BASICED_TEACHER: 'Teacher', CI: 'Clinical Instructor', DEAN: 'Dean', NTP_STAFF: 'Employee', NTP_HEAD: 'Head of Office' };
+const TITLE = { COLLEGE_FACULTY: 'Faculty', BASICED_TEACHER: 'Faculty', CI: 'Faculty', DEAN: 'Dean / Principal', PROGRAM_CHAIR: 'Program Chair', ASST_PRINCIPAL: 'Assistant Principal', SUBJECT_HEAD: 'Subject Head', NTP_STAFF: 'Personnel', NTP_HEAD: 'Personnel' };
+const PERSON = { COLLEGE_FACULTY: 'Instructor', BASICED_TEACHER: 'Teacher', CI: 'Clinical Instructor', DEAN: 'Dean / Principal', PROGRAM_CHAIR: 'Program Chair', ASST_PRINCIPAL: 'Assistant Principal', SUBJECT_HEAD: 'Subject Head', NTP_STAFF: 'Employee', NTP_HEAD: 'Head of Office' };
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 const two = (x) => (x == null ? '—' : round2(x).toFixed(2));
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);

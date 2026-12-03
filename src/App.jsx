@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store';
-import { ROLES, POSITIONS, isTeacher } from './lib/logic';
+import { ROLES, POSITIONS, isTeacher, isEvaluatee } from './lib/logic';
 import { Icon, Avatar, NavContext, NavArgsContext, AskHost } from './ui';
 import Tasks from './pages/Tasks';
 import { Accounts, MyAccount, ForcedPasswordChange } from './pages/Accounts';
@@ -148,7 +148,7 @@ function navFor(user, db) {
     if (user.position !== 'ci') n.push(['tasks', 'My evaluations', 'check', <Tasks key="tasks" />, 'The people you are asked to evaluate']);
     if (['dean', 'chair', 'principal', 'aprincipal'].includes(user.position)) n.push(['monitor', 'Department progress', 'chart', <Monitor key="monitor" deptOnly />, 'How many evaluations are done in your department']);
     if (user.position === 'dean' || user.position === 'principal') n.push(['dept', 'Department results', 'report', <DeptResults key="dept" />, 'Your department results, item by item']);
-    if (isTeacher(user) || user.position === 'dean' || user.role === 'NTP' || db.periods.some((p) => p.people?.[user.id])) n.push(['results', 'My results', 'star', <MyResults key="results" />, 'Your evaluation results and your classes\' response progress']);
+    if (isTeacher(user) || isEvaluatee(user) || db.periods.some((p) => p.people?.[user.id])) n.push(['results', 'My results', 'star', <MyResults key="results" />, 'Your evaluation results and your classes\' response progress']);
   }
   n.push(
     ['notifs', 'Notifications', 'bell', <Notifications key="notifs" pages={n.map((x) => x[0])} />, 'Reminders and updates sent to you. Click one to open it'],

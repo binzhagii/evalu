@@ -99,7 +99,7 @@ export default function Policy() {
         <h4>Low questions</h4>
         <div className="row">
           <label className="inline">Flag questions averaging below <input type="number" step="0.01" min="1" max={top} className="tiny" value={f.lowItem} onChange={(e) => set('lowItem', Number(e.target.value))} /></label>
-          <span className="muted small">On the final scale. Starting value 3.00 of 4 (where Satisfactory begins). Flagged questions show in Analytics.</span>
+          <span className="muted small">On the final scale. Starting value 3.50 of 4, as in the manuscript: a question rated below it is an area to improve, even when it is Satisfactory. Flagged questions show in the results and Analytics.</span>
         </div>
         <p className="muted small">Evaluator percentages and how the final rating is computed are set together under <b>Scoring &amp; calculation</b>.</p>
 

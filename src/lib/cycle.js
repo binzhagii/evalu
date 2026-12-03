@@ -2,12 +2,12 @@
 // Also where a notification leads. Used by the Overview and Notifications pages.
 import {
   TARGET_TYPES, activeDepts, closesAt, deptsToConfirm, deadlinePassed, notStarted, inTerm, suggestClassType, termLabel, termOf, today, workingTerm, computeAll, deptWarnings, currentPolicy, missingEvaluations, formulaFor, hasFinal, isEvaluatee, isExemptSection, methodOf, needsPlan,
-  participationForecast, pendingApprovals, periodCovers, plural, policyFor, stageAtLeast, targetType, toolName, toolProblems, toolStatus,
+  participationForecast, pendingApprovals, periodCovers, plural, policyFor, stageAtLeast, targetType, toolName, toolProblems, toolStatus, targetsOf, personIn,
 } from './logic.js';
 
-/** The categories with people but without percentages. */
-function unsetCategories(db) {
-  const used = new Set(db.users.filter((u) => u.active !== false).map((u) => targetType(db, u)));
+/** The categories with people but without percentages (of a period: only the people rated in it). */
+function unsetCategories(db, p = null) {
+  const used = new Set(p ? targetsOf(db, p.id).filter((u) => u.active !== false).map((u) => personIn(db, p.id, u).type) : db.users.filter((u) => u.active !== false).map((u) => targetType(db, u)));
   return Object.keys(TARGET_TYPES).filter((tt) => {
     if (!used.has(tt)) return false;
     const f = formulaFor(db, null, tt, null);
@@ -27,7 +27,7 @@ export function cycleSteps(db, p) {
   const broken = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && toolProblems(i).length);
   const drafts = db.instruments.filter((i) => toolStatus(i) === 'draft').length;
 
-  const unset = unsetCategories(db);
+  const unset = unsetCategories(db, p); // a period that leaves the leaders out (FR24) is not held up by their percentages
   const waitingVp = (db.formulas || []).filter((f) => f.status === 'pending').length;
 
   const version = currentPolicy(db).version;

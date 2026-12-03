@@ -659,6 +659,27 @@ export const actions = {
       return { from, to: list, now, again, kept };
     },
   },
+  /**
+   * Another teacher also teaches a class, e.g. a substitute while the teacher is on leave: the class gets a second row
+   * for that teacher, with the same students (like "Both teach it" when importing). The students evaluate both teachers,
+   * each in their own evaluation, and each teacher's rating counts only their own.
+   */
+  addClassTeacher: {
+    roles: HR,
+    run(db, { sectionId, facultyId }) {
+      const s = find(db.sections, sectionId, 'Class section');
+      if (s.replaced) fail(`${s.code} was handed over to ${s.replaced.by}. Add the teacher to the class that is taught now.`, 409);
+      if (isPastClass(db, s)) fail('This class is from an earlier semester, kept for the records.', 409);
+      const f = userById(db, facultyId);
+      if (!isTeacher(f) || f.active === false) fail('Choose an active faculty member or Clinical Instructor.');
+      const same = (x) => (x.term || null) === (s.term || null) && x.code.toLowerCase() === s.code.toLowerCase() && x.subject.toLowerCase() === s.subject.toLowerCase();
+      if (db.sections.some((x) => same(x) && x.facultyId === f.id && !x.replaced)) fail(`${f.name} already teaches ${s.code} · ${s.subject}.`, 409);
+      const n = { id: uid('sec'), code: s.code, subject: s.subject, facultyId: f.id, dept: s.dept, studentIds: [...s.studentIds],
+        ...(s.term && { term: s.term }), ...(s.classType && { classType: s.classType }), ...(s.exempt != null && { exempt: s.exempt }), ...(s.evaluated != null && { evaluated: s.evaluated }) };
+      db.sections.push(n);
+      return { id: n.id, code: s.code, subject: s.subject, from: userById(db, s.facultyId)?.name, to: f.name, students: n.studentIds.length };
+    },
+  },
   deleteSection: {
     roles: HR,
     run(db, { sectionId }) {
@@ -1630,6 +1651,7 @@ export function describeAction(name, args, db, result) {
   if (name === 'followAllDepartments') return `${TARGET_TYPES[args.targetType]}: ${deptName(db, args.dept)} would follow all departments again · basis: ${args.basis}`;
   if (name === 'addGroupWithFormula') return `${TARGET_TYPES[args.targetType]} ← ${result?.name} (formula draft v${result?.version})`;
   if (name === 'discardForm') return `discarded: ${result?.discarded}`;
+  if (name === 'addClassTeacher') return `class ${result?.code} ${result?.subject}: ${result?.to} added as a teacher, with ${result?.from} (${result?.students} students evaluate both)`;
   if (name === 'setFormScale') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${i?.version || 1} · ratings 1 to ${result?.max}`; }
   if (name === 'useForm') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${result?.version} · ${result?.scheduled ? 'starts with the next evaluation period' : 'in use'}`; }
   if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${TARGET_TYPES[f.targetType]}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
