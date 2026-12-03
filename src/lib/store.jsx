@@ -19,7 +19,7 @@ const DONE = {
   createUser: 'Account created', updateUser: 'Changes saved', resetPassword: 'Password reset', resendAccountEmail: 'Email added to the outbox', retryEmails: 'Failed emails will be sent again', setUserActive: 'Account updated',
   addDepartment: 'Department added', updateDepartment: 'Department saved', deleteDepartment: 'Department deleted',
   addUbDepartments: 'UB departments added', addEvaluatorGroup: 'Evaluator group created', followAllDepartments: 'Sent to the VP for approval',
-  createForm: 'Draft created', reviseForm: 'Draft created', useForm: 'Tool saved', unscheduleForm: 'Back to draft', discardForm: 'Draft discarded', renameForm: 'Name saved', setFormScale: 'Rating scale saved',
+  createForm: 'Draft created', reviseForm: 'Draft created', useForm: 'Tool saved', unscheduleForm: 'Back to draft', discardForm: 'Draft discarded', renameForm: 'Name saved', setFormScale: 'Rating scale saved', addClassTeacher: 'Teacher added to the class',
   addFormItem: 'Indicator added', addNewFormItem: 'Indicator added', editFormItem: 'Indicator saved', removeFormItem: 'Indicator removed',
   addFormPart: 'Part added', renameFormPart: 'Part renamed', removeFormPart: 'Part removed', addGroupWithFormula: 'Evaluator group added to a draft', updateEvaluatorGroup: 'Evaluator group saved', deleteEvaluatorGroup: 'Evaluator group removed', restoreEvaluatorGroup: 'Evaluator group restored',
   setDepartmentActive: 'Department saved', moveDepartment: 'Everyone moved',
@@ -125,8 +125,21 @@ export function AppProvider({ children }) {
     return null;
   }, [signedOut]);
 
+  /** Autosave of an evaluation: no message, no page reload; the saved draft is kept in the page's data. */
+  const autosave = useCallback(async (taskId, draft, { keepalive = false } = {}) => {
+    try {
+      const res = await fetch('/api/actions/saveDraft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, ...draft }), credentials: 'same-origin', keepalive });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) { setDb((d) => (d ? { ...d, tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, draft } : t)) } : d)); return { ok: true }; }
+      if (res.status === 401) signedOut('Your session has ended. Please sign in again.');
+      return { ok: false, error: data.error || 'Not saved.' };
+    } catch {
+      return { ok: false, error: "Can't reach the server." };
+    }
+  }, [signedOut]);
+
   return (
-    <Ctx.Provider value={{ db, user, checking, error, clearError: () => setError(''), notice, clearNotice: () => setNotice(''), done, clearDone: () => setDone(null), act, login, logout, changePassword, reload: loadData }}>
+    <Ctx.Provider value={{ db, user, checking, error, clearError: () => setError(''), notice, clearNotice: () => setNotice(''), done, clearDone: () => setDone(null), act, autosave, login, logout, changePassword, reload: loadData }}>
       {children}
     </Ctx.Provider>
   );

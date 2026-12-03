@@ -1,6 +1,6 @@
 // Brings a database made by an earlier version of evalU up to date, without losing data.
 // Runs once at start-up (see seed.js). Safe to run many times: it only fills in what is missing.
-import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, DEFAULT_EVALUATOR_GROUPS, TARGET_TYPES, targetType, currentPolicy, termOf, workingTerm, storeResults, exemptPattern, exemptWords, saysExempt, isPastClass } from '../src/lib/logic.js';
+import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, OLD_LOW_ITEM, fullPolicy, LEADER_RULES, DEFAULT_EVALUATOR_GROUPS, TARGET_TYPES, targetType, currentPolicy, termOf, workingTerm, storeResults, exemptPattern, exemptWords, saysExempt, isPastClass } from '../src/lib/logic.js';
 import { installUbForms } from '../src/lib/ubInstall.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -95,6 +95,27 @@ export function upgradeData(db) {
   // forms HR made and every submitted evaluation stay as they are.
   // UB's tools, added once; tools added in later versions (e.g. the Program Chair's CI tools) are filled in too
   if (installUbForms(db)) changed = true;
+
+  // The low question line starts at 3.50 instead of 3.00 (once). Periods people already answered in keep the line they
+  // were evaluated with; a period nobody answered yet, and new periods, use 3.50 unless HR saved a line of its own.
+  db.settings ||= {};
+  if (!db.settings.lowLine350) {
+    const saved = db.policies?.at(-1)?.policy, before = saved?.lowItem ?? OLD_LOW_ITEM;
+    for (const p of db.periods) {
+      const answered = p.status !== 'open' || db.tasks.some((t) => t.periodId === p.id && t.response);
+      if (answered && !p.policy) set(p, 'policy', { ...fullPolicy(saved), lowItem: before, version: db.policies?.at(-1)?.version || 0 });
+      else if (!answered && p.policy && !saved && p.policy.lowItem === OLD_LOW_ITEM) set(p.policy, 'lowItem', DEFAULT_POLICY.lowItem);
+    }
+    set(db.settings, 'lowLine350', true);
+  }
+
+  // FR24: chairs, APs, SHs (and principals, like deans) are rated. Their percentages start blank for HR to set. A period
+  // people were already answering when this came leaves them out: they start with the next period (once).
+  for (const [tt, r] of Object.entries(LEADER_RULES)) if (!db.rules[tt]) set(db.rules, tt, { ...r });
+  if (!db.settings.leadersRated) {
+    for (const p of db.periods.filter((x) => x.status === 'open' && db.tasks.some((t) => t.periodId === x.id && t.response))) set(p, 'auto', { ...(p.auto || {}), leadersLater: true });
+    set(db.settings, 'leadersRated', true);
+  }
 
   // NFR8: each period keeps its own weights; FR17: approvals list
   for (const p of db.periods) {

@@ -60,7 +60,7 @@ await tc('TC-10', 'Policy (FR13)', 'HR policy "no final rating while a group is 
 await tc('TC-11', 'FR13 rounding', 'Rounding to 2 decimals, then 3 decimals (policy)', [3.47, 3.467], () => [final({ dean: null }).final, final({ dean: null, policy: { ...L.DEFAULT_POLICY, decimals: 3 } }).final]);
 await tc('TC-12', 'Rating bands', 'Interpretation of 3.51 / 3.50 / 3.00 / 2.99 / 2.50 / 2.49', ['Outstanding', 'Satisfactory', 'Satisfactory', 'Fair', 'Fair', 'Poor'], () => [3.51, 3.5, 3.0, 2.99, 2.5, 2.49].map((x) => L.interpretation(x)));
 await tc('TC-13', 'Policy (bands)', 'HR raises Outstanding to 3.60: 3.55 becomes', 'Satisfactory', () => L.interpretation(3.55, false, { ...L.DEFAULT_POLICY, bands: [3.6, 3.0, 2.5] }));
-await tc('TC-14', 'FR19 low items', 'Item mean 2.90 with cutoff 3.00, item mean 3.00', [true, false], () => [2.9, 3.0].map((m) => L.itemStats([{ response: { answers: { q: m }, weights: { q: 1 } } }])[0].low));
+await tc('TC-14', 'FR19 low items', 'The starting line 3.50: item means 3.40 and 3.50', [true, false], () => [3.4, 3.5].map((m) => L.itemStats([{ response: { answers: { q: m }, weights: { q: 1 } } }])[0].low));
 
 /* ---------------- Part B: the running system (API, database, access control) ---------------- */
 const server = http.createServer(async (req, res) => { if (!(await handleApi(req, res))) { res.writeHead(404); res.end(); } });
@@ -76,6 +76,33 @@ const act = (c, n, a = {}) => call(`/api/actions/${n}`, { body: a, cookie: c });
 try {
   const hr = await login('hr'), vp = await login('vp'), fac = await login('fac_a1'), student = await login('st_a10');
 
+  /* ---------------- Part O: what students see while answering ---------------- */
+  // a student who still has an unanswered class in an open period
+  const stuId = sql.prepare("SELECT k.evaluator_id id FROM tasks k JOIN periods p ON p.id = k.period_id LEFT JOIN responses r ON r.task_id = k.id WHERE k.evaluator_group = 'ST' AND p.status = 'open' AND r.task_id IS NULL GROUP BY k.evaluator_id HAVING count(*) >= 1 LIMIT 1").get().id;
+  const stu = await login(sql.prepare('SELECT username FROM users WHERE id = ?').get(stuId).username);
+  const mineOpen = async () => { const d = (await call('/api/data', { cookie: stu })).data; const me = stuId; return { d, me, open: d.tasks.filter((t) => t.evaluatorId === me && t.group === 'ST' && d.periods.find((p) => p.id === t.periodId)?.status === 'open') }; };
+  await tc('TC-164', 'FR12 class count', 'A student opens evalU: each of their classes in an open period has its count (answered, class size, needed); no student names or other answers come with it', { everyClass: true, matches: true, noNames: true }, async () => {
+    const { d, open } = await mineOpen();
+    const cp = d.classProgress || {};
+    const matches = open.every((t) => { const c = cp[`${t.periodId}|${t.sectionId}`]; const n = sql.prepare("SELECT count(*) n FROM tasks k JOIN responses r ON r.task_id = k.id WHERE k.period_id = ? AND k.section_id = ? AND k.evaluator_group = 'ST'").get(t.periodId, t.sectionId).n; return c && c.answered === n && c.size >= n && c.needed > 0; });
+    return { everyClass: open.length > 0 && open.every((t) => cp[`${t.periodId}|${t.sectionId}`]), matches, noNames: !d.users.some((u) => u.role === 'ST' && u.id !== stuId) && !d.tasks.some((t) => t.evaluatorId && t.evaluatorId !== stuId) };
+  });
+  await tc('TC-165', 'Autosave', 'A student answers 2 questions: autosave (the same fast save as Finish later); read again; HR saves something else meanwhile; another person\'s evaluation; a rating of 9 on a 1-4 tool; after submitting', { saved: 200, kept: 2, afterOtherSave: 2, other: 403, tooHigh: 400, afterSubmit: 409 }, async () => {
+    const { d, open } = await mineOpen();
+    const t = open.find((k) => !k.response), ins = L.formForTask(d, t);
+    const two = Object.fromEntries(ins.items.slice(0, 2).map((it) => [it.criterionId, 3]));
+    const r = await act(stu, 'saveDraft', { taskId: t.id, answers: two, comment: 'Half done' });
+    const draftNow = () => Object.keys(JSON.parse(sql.prepare('SELECT draft FROM tasks WHERE id = ?').get(t.id).draft || '{}').answers || {}).length;
+    const kept = draftNow();
+    await act(hr, 'markNotificationsRead');
+    const afterOtherSave = draftNow();
+    const someoneElse = sql.prepare("SELECT id FROM tasks WHERE evaluator_id <> ? AND period_id = ? LIMIT 1").get(stuId, t.periodId).id;
+    const other = (await act(stu, 'saveDraft', { taskId: someoneElse, answers: {} })).status;
+    const tooHigh = (await act(stu, 'saveDraft', { taskId: t.id, answers: { [ins.items[0].criterionId]: 9 } })).status;
+    await act(stu, 'submitEvaluation', { taskId: t.id, answers: Object.fromEntries(ins.items.map((it) => [it.criterionId, 3])) });
+    const afterSubmit = (await act(stu, 'saveDraft', { taskId: t.id, answers: two })).status;
+    return { saved: r.status, kept, afterOtherSave, other, tooHigh, afterSubmit };
+  });
   // RBAC / NFR5
   await tc('TC-15', 'FR2 RBAC', 'A student tries an HR action (create an account)', 'HTTP 403', async () => `HTTP ${(await act(student, 'createUser', { name: 'X', username: 'xxx', email: 'xxx@ubaguio.edu', role: 'HR', position: 'hr' })).status}`);
   await tc('TC-16', 'FR2 RBAC', 'A teacher opens the data: other teachers\' answers included?', 'none', async () => {
@@ -772,7 +799,7 @@ try {
     const T = x.db.tasks.filter((t) => t.periodId === p.id && t.group === 'ST'), of = (u) => x.db.users.find((k) => k.username === u).id, n = (u) => T.filter((t) => t.evaluatorId === of(u)).length;
     return { errors: r.errorCount, classes: r.created, perProfessor: ['prof1', 'prof2', 'prof3'].map((u) => T.filter((t) => t.targetId === of(u)).length), regular: n('20268001'), ana: n('20268000'), ben: n('st_b01') };
   });
-  await tc('TC-107', 'Classes of a semester', 'A new semester with no class list yet; the same section with another teacher in the new semester; a class of the old semester; a teacher promoted after the semester', { studentEvaluations: 0, secondSemester: 0, oldKept: true, sameCode: 2, whileTeaching: false, afterSemester: true }, async () => {
+  await tc('TC-107', 'Classes of a semester', 'A new semester with no class list yet; the same section with another teacher in the new semester; a class of the old semester; a teacher made Program Chair while teaching (chairs may teach, FR24)', { studentEvaluations: 0, secondSemester: 0, oldKept: true, sameCode: 2, whileTeaching: true, afterSemester: true }, async () => {
     const x = lab(), promote = async () => { const k = x.db.users.find((u) => u.id === 'fac_a2'); return (await x.run('updateUser', { userId: k.id, name: k.name, username: k.username, email: k.email, role: 'TP', position: 'chair', dept: 'A' })).ok; };
     for (const t of x.db.tasks) if (t.targetId === 'fac_a2' && t.periodId === 'p4') t.response = null;
     const whileTeaching = await promote();
@@ -850,7 +877,7 @@ try {
     const st = (b) => b.db.periods.find((p) => p.id === 'p4').releaseStage;
     return { reminders, off: st(x), on: st(y), facultyTold: y.db.notifications.some((k) => k.key === 'rel|p4|fac|fac_a1') };
   });
-  await tc('TC-116', 'Needs you', 'Sample data; a laboratory subject; a closed period; a plan past its review date', { start: ['Dean: the percentages are not set, so nobody gets a rating.'], lab: true, closed: true, plan: true }, async () => {
+  await tc('TC-116', 'Needs you', 'Sample data (with FR24: the leaders\' percentages are blank for HR to set, and nobody rates the Basic Ed Principal as Program Chair yet); a laboratory subject; a closed period; a plan past its review date', { start: ['Dean / Principal: the percentages are not set, so nobody gets a rating.', 'Program Chair: the percentages are not set, so nobody gets a rating.', 'Assistant Principal: the percentages are not set, so nobody gets a rating.', 'Subject Head: the percentages are not set, so nobody gets a rating.', 'Basic Education: No Program Chair to rate: Dean / Principal. And 1 more.'], lab: true, closed: true, plan: true }, async () => {
     const x = lab(), has = (re) => CY.needsYou(x.db).some((k) => re.test(k.text)); const start = CY.needsYou(x.db).map((k) => k.text);
     x.db.sections[0].subject = 'Physics Laboratory'; const labs = has(/looks like laboratory/); await x.run('closePeriod', { periodId: 'p4' });
     x.db.plans = [{ id: 'q', status: 'open', targetId: 'fac_a1', periodId: 'p2', reviewBy: '2020-01-01', createdById: 'dean_a' }];
@@ -929,7 +956,7 @@ try {
     const basic = x.db.departments.find((d) => d.kind === 'basic').id; await x.run('addDepartment', { name: 'Registrar', kind: 'office' });
     return { made: r.ok, idle, members, added: g.ok && !!g.toolId, empty: empty.ok, nobody: (await x.run('saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', dept: basic, config: cfg })).ok, office: (await x.run('saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', dept: x.db.departments.at(-1).id, config: cfg })).ok };
   });
-  await tc('TC-124', 'Missing raters', 'Sample data; SIT without its chair, a deactivated chair; Basic Ed without AP and subject head; SIT with its own formula without chairs; a group HR made that nobody in SBAA has; the only faculty member, rated by Faculty', { start: 0, chair: ['No Program Chair to rate: College faculty (20%), Dean.'], deactivated: true, basic: ['No Assistant Principal to rate: Basic Ed teacher (20%).', 'No Subject Head to rate: Basic Ed teacher (20%).'], own: ['No Program Chair to rate: Dean.'], group: ['No Library to rate: College faculty (10%).'], only: ['No other Faculty to rate: College faculty (10%).'] }, async () => {
+  await tc('TC-124', 'Missing raters', 'Sample data (the Basic Ed Principal is rated with the Dean\'s formula: no Program Chair or Secretary there); SIT without its chair, a deactivated chair; Basic Ed without AP and subject head; SIT with its own formula without chairs; a group HR made that nobody in SBAA has; the only faculty member, rated by Faculty', { start: 2, chair: ['No Program Chair to rate: College faculty (20%), Dean / Principal.'], deactivated: true, basic: ['No Program Chair to rate: Dean / Principal.', 'No Assistant Principal to rate: Basic Ed teacher (20%).', 'No Subject Head to rate: Basic Ed teacher (20%).', 'No Secretary to rate: Dean / Principal.'], own: ['No Program Chair to rate: Dean / Principal.'], group: ['No Library to rate: College faculty (10%).'], only: ['No other Faculty to rate: College faculty (10%).'] }, async () => {
     const W = (x, id) => L.deptWarnings(x.db, x.db.departments.find((d) => d.id === id)), C = (list) => list.map(([group, weight]) => ({ group, weight, aggregation: group === 'ST' ? 'SECTION_AVERAGE' : 'AVERAGE' }));
     const x = lab(), start = x.db.departments.flatMap((d) => W(x, d.id)).length;
     const noChair = () => { const y = lab(); y.db.users = y.db.users.filter((u) => !(u.dept === 'A' && u.position === 'chair')); return y; };
@@ -1199,7 +1226,8 @@ try {
   await tc('TC-150', 'FR14 comments', 'A database from before: a closed period and an open one students answered in keep the minimum of 2; an open period nobody answered and a new database do not; the upgrade runs once', { closed: 2, openAnswered: 2, openEmpty: 0, fresh: 0, again: false }, async () => {
     const x = lab(); delete x.db.settings.commentsWordForWord;
     for (const p of x.db.periods) delete p.policy;
-    const empty = { id: 'pz', name: 'Empty', status: 'open', deadline: '2099-01-01', releaseStage: 'hr', approvals: [], policy: { ...L.DEFAULT_POLICY, minAnonymity: 2 } }; // its rules were saved with the minimum, nobody answered yet x.db.periods.push(empty);
+    const empty = { id: 'pz', name: 'Empty', status: 'open', deadline: '2099-01-01', releaseStage: 'hr', approvals: [], policy: { ...L.DEFAULT_POLICY, minAnonymity: 2 } }; // its rules were saved with the minimum, nobody answered yet
+    x.db.periods.push(empty);
     upgradeData(x.db);
     const snap = JSON.stringify(x.db.periods); upgradeData(x.db);
     const fresh = lab(); upgradeData(fresh.db);
@@ -1338,6 +1366,68 @@ try {
     return ['=HYPERLINK("x")', '-5', '@SUM(A1)', 'Say "hi"'].map(csvCell);
   });
 
+  await tc('TC-163', 'FR19 low items', 'A database from before (line 3.00): a closed period, an open one people answered in, an open one nobody answered, the rules for new periods; then one where HR had saved 3.20', { closed: 3, openAnswered: 3, openEmpty: 3.5, next: 3.5, hrSaved: { closed: 3.2, openEmpty: 3.2, next: 3.2 } }, () => {
+    const old = (saved) => {
+      const x = lab(); delete x.db.settings.lowLine350;
+      if (saved) x.db.policies = [{ version: 1, policy: { ...L.DEFAULT_POLICY, lowItem: saved }, at: '2026-01-01' }];
+      for (const p of x.db.periods) delete p.policy;
+      x.db.periods.push({ id: 'pz', name: 'Empty', status: 'open', deadline: '2099-01-01', releaseStage: 'hr', approvals: [], policy: { ...L.DEFAULT_POLICY, lowItem: saved || 3 } });
+      upgradeData(x.db);
+      const line = (id) => L.policyFor(x.db, id).lowItem;
+      return { closed: line('p1'), openAnswered: line('p4'), openEmpty: line('pz'), next: L.currentPolicy(x.db).lowItem };
+    };
+    const a = old(), b = old(3.2);
+    return { ...a, hrSaved: { closed: b.closed, openEmpty: b.openEmpty, next: b.next } };
+  });
+  await tc('TC-166', 'Substitute teacher', 'A class some students already answered gets a substitute (Add a teacher): evaluations of each teacher; answers kept; each teacher\'s classes; the same teacher again; a class of an earlier semester', { everyStudentBoth: true, answersKept: true, mainClasses: 'unchanged', subClass: 'own', again: false, past: false }, async () => {
+    const x = lab(), d = x.db;
+    const s = d.sections.find((k) => d.tasks.some((t) => t.periodId === 'p4' && t.sectionId === k.id && t.response) && d.tasks.some((t) => t.periodId === 'p4' && t.sectionId === k.id && !t.response));
+    const main = s.facultyId, sub = d.users.find((u) => u.position === 'faculty' && u.id !== main && u.dept === d.users.find((k) => k.id === main).dept).id;
+    const answered = d.tasks.filter((t) => t.sectionId === s.id && t.response).length, mainSecs = L.computeTarget(d, 'p4', main).sections.map((k) => k.section.id).join();
+    const r = await x.run('addClassTeacher', { sectionId: s.id, facultyId: sub });
+    L.syncOpenPeriods(x.db);
+    const db2 = x.db, on = new Set(db2.users.filter((u) => u.active !== false).map((u) => u.id)), kids = s.studentIds.filter((id) => on.has(id));
+    const of = (sec) => new Set(db2.tasks.filter((t) => t.periodId === 'p4' && t.sectionId === sec).map((t) => t.evaluatorId));
+    const both = kids.every((id) => of(s.id).has(id) && of(r.id).has(id));
+    const again = (await x.run('addClassTeacher', { sectionId: s.id, facultyId: sub })).ok;
+    const old = db2.sections.find((k) => k.term && L.isPastClass(db2, k));
+    return {
+      everyStudentBoth: kids.length > 0 && both,
+      answersKept: db2.tasks.filter((t) => t.sectionId === s.id && t.response).length === answered,
+      mainClasses: L.computeTarget(db2, 'p4', main).sections.map((k) => k.section.id).join() === mainSecs ? 'unchanged' : 'changed',
+      subClass: L.computeTarget(db2, 'p4', sub).sections.some((k) => k.section.id === r.id) && !L.computeTarget(db2, 'p4', main).sections.some((k) => k.section.id === r.id) ? 'own' : 'mixed',
+      again, past: old ? (await x.run('addClassTeacher', { sectionId: old.id, facultyId: sub })).ok : false,
+    };
+  });
+  await tc('TC-167', 'FR24 leaders rated', 'The current sample period (already answered) leaves them out; the next period: who rates the Program Chair, Asst. Principal, Subject Head and Principal, on which UB tool; students of a chair who teaches; HR sets the chair\'s percentages', {
+    current: 0,
+    chair: { by: ['DEAN', 'FAC'], tools: ['Asst. Principal / Program Chair / Subject Head by the Dean / Principal', 'Program Chair / Asst. Principal by the Faculty'] },
+    ap: { by: ['FAC', 'PRIN'], tools: ['Asst. Principal / Program Chair / Subject Head by the Dean / Principal', 'Program Chair / Asst. Principal by the Faculty'] },
+    sh: { by: ['FAC', 'PRIN'], tools: ['Asst. Principal / Program Chair / Subject Head by the Dean / Principal', 'Subject Head by the Faculty'] },
+    principal: { type: 'DEAN', tool: 'Dean / Principal by the Faculty' },
+    teaching: 'Faculty by the Students (Lecture classes, tertiary)', final: 3.5,
+  }, async () => {
+    const x = lab(), d0 = x.db;
+    const leaders = ['chair_a', 'aprincipal', 'shead', 'principal'];
+    const current = d0.tasks.filter((t) => t.periodId === 'p4' && leaders.includes(t.targetId)).length;
+    await x.run('closePeriod', { periodId: 'p4' });
+    const p = await x.run('createPeriod', { name: 'AY 2026-2027 2nd Semester', deadline: '2099-01-01' }); L.syncOpenPeriods(x.db);
+    const d = x.db, of = (id) => d.tasks.filter((t) => t.periodId === p.id && t.targetId === id);
+    const by = (id) => [...new Set(of(id).map((t) => t.group))].sort();
+    const tools = (id) => [...new Set(of(id).map((t) => L.formForTask(d, t)?.name.replace(' (UB tool)', '')))].sort();
+    const pr = of('principal')[0];
+    // a chair who teaches: the students' tool of the school
+    const st = L.instrumentFor(d, 'PROGRAM_CHAIR', 'ST');
+    // HR sets the chair's percentages: Dean 50, Faculty 50; everybody answers 3 and 4
+    await x.activate('PROGRAM_CHAIR', null, [{ group: 'DEAN', weight: 50 }, { group: 'FAC', weight: 50 }]);
+    for (const t of x.db.tasks.filter((k) => k.periodId === p.id && k.targetId === 'chair_a')) { const ins = L.formForTask(x.db, t); t.response = { answers: Object.fromEntries(ins.items.map((it) => [it.criterionId, t.group === 'DEAN' ? 3 : 4])), weights: L.effectiveWeights(ins), instrumentId: ins.id, comment: null, submittedAt: '2026-12-02' }; }
+    return {
+      current,
+      chair: { by: by('chair_a'), tools: tools('chair_a') }, ap: { by: by('aprincipal'), tools: tools('aprincipal') }, sh: { by: by('shead'), tools: tools('shead') },
+      principal: { type: L.targetType(d, d.users.find((u) => u.id === 'principal')), tool: pr && L.formForTask(d, pr)?.name.replace(' (UB tool)', '') },
+      teaching: st?.name.replace(' (UB tool)', ''), final: L.computeTarget(x.db, p.id, 'chair_a').final,
+    };
+  });
 } finally {
   server.close();
 }

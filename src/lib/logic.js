@@ -11,7 +11,8 @@
 // Anything the manuscript does not give (e.g. weights for evaluating Deans) stays blank (null)
 // until HR enters it; no score is invented.
 
-export const LOW_ITEM = 3.0;            // FR19: items averaging below "Satisfactory" (on UB's 1-4 final scale) are flagged
+export const LOW_ITEM = 3.5;            // FR19: items averaging below 3.50 (on UB's 1-4 final scale, just below Outstanding) are flagged
+export const OLD_LOW_ITEM = 3.0;        // the line until December 2026 (where Satisfactory begins): periods evaluated with it keep it
 export { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
 export { cronbachAlpha, alphaLabel, confidenceLabel } from './stats.js';
 import { MAX_RATING, SCALES, CLASS_TYPES } from './ubForms.js';
@@ -31,7 +32,7 @@ export const DEFAULT_POLICY = Object.freeze({
   participationMin: 1,       // with no rule: the answers a class needs at least
   scaleMax: 4,                // final ratings go from 1 to this (the bands and the low question line are on this scale)
   bands: [3.51, 3.0, 2.5],    // lowest score for Outstanding / Satisfactory / Fair; below = Poor
-  lowItem: 3.0,               // FR19: items averaging below this are flagged
+  lowItem: 3.5,               // FR19: items averaging below this are flagged (the manuscript's 3.50)
   decimals: 2,                // FR13: final ratings are rounded to this many decimals
   missingGroup: 'reweight',   // FR13: a group with no valid result: 'reweight' (remove it from the denominator) or 'incomplete' (no final rating)
   approvalMode: 'all',        // FR17: 'all' VPs must approve, 'any' one VP is enough, or 'count' = at least approvalCount
@@ -252,7 +253,7 @@ export const needsDept = (role) => role === 'ST' || role === 'TP' || role === 'N
 export const isNursingDept = (d) => !!d && (d.id === 'SON' || /nursing/i.test(d.name));
 export const nursingDepts = (db) => db.departments.filter(isNursingDept);
 /** Someone who teaches classes: faculty and Clinical Instructors. */
-export const isTeacher = (u) => !!u && u.role === 'TP' && (u.position === 'faculty' || u.position === 'ci');
+export const isTeacher = (u) => !!u && u.role === 'TP' && ['faculty', 'ci', 'chair', 'aprincipal', 'shead'].includes(u.position); // FR24: chairs, APs and SHs may teach classes too
 
 export const GROUPS = {
   ST: 'Students',
@@ -273,10 +274,33 @@ export const TARGET_TYPES = {
   COLLEGE_FACULTY: 'College faculty',
   BASICED_TEACHER: 'Basic Ed teacher',
   CI: 'Clinical Instructor (CI)',
-  DEAN: 'Dean',
+  DEAN: 'Dean / Principal',
+  PROGRAM_CHAIR: 'Program Chair',
+  ASST_PRINCIPAL: 'Assistant Principal',
+  SUBJECT_HEAD: 'Subject Head',
   NTP_STAFF: 'Non-teaching staff',
   NTP_HEAD: 'Non-teaching office head',
 };
+
+/**
+ * FR24: Program Chairs, Assistant Principals and Subject Heads are rated too (UB's tools "AP/PC/SH by the Dean/Principal",
+ * "PC/AP by the faculty", "SH by the faculty"); a Principal is rated like a Dean ("Dean/Principal by the faculty").
+ * One who also teaches is rated by their students in the same rating, on the regular student tool of their school.
+ * The percentages are HR's to set (blank to start), like the Dean's.
+ */
+export const LEADER_TYPES = new Set(['PROGRAM_CHAIR', 'ASST_PRINCIPAL', 'SUBJECT_HEAD']);
+const LEADER_TEACHING = { PROGRAM_CHAIR: 'COLLEGE_FACULTY', ASST_PRINCIPAL: 'BASICED_TEACHER', SUBJECT_HEAD: 'BASICED_TEACHER' };
+export const LEADER_RULES = {
+  PROGRAM_CHAIR: { ST: null, DEAN: null, FAC: null },
+  ASST_PRINCIPAL: { ST: null, PRIN: null, FAC: null },
+  SUBJECT_HEAD: { ST: null, PRIN: null, FAC: null },
+};
+/** A period that was already being answered when leaders started to be rated leaves them out (they start with the next one). */
+export function ratedIn(db, p, u) {
+  if (!p?.auto?.leadersLater) return true;
+  const tt = targetType(db, u);
+  return !(LEADER_TYPES.has(tt) || (tt === 'DEAN' && u.position === 'principal'));
+}
 
 export const STAGES = ['hr', 'dir', 'faculty'];
 export const STAGE_LABEL = {
@@ -317,7 +341,10 @@ export function groupsOf(db, u) {
 export function targetType(db, u) {
   if (!u) return null;
   if (u.role === 'TP') {
-    if (u.position === 'dean') return 'DEAN';
+    if (u.position === 'dean' || u.position === 'principal') return 'DEAN';
+    if (u.position === 'chair') return 'PROGRAM_CHAIR';
+    if (u.position === 'aprincipal') return 'ASST_PRINCIPAL';
+    if (u.position === 'shead') return 'SUBJECT_HEAD';
     if (u.position === 'ci') return 'CI';
     if (u.position === 'faculty') {
       const d = db.departments.find((x) => x.id === u.dept);
@@ -337,7 +364,7 @@ export function personIn(db, periodId, u) {
   return kept || { type: targetType(db, u), dept: u?.dept ?? null };
 }
 /** People who get evaluation results of their own (faculty, Clinical Instructors, deans, non-teaching personnel). */
-export const isEvaluatee = (u) => (u.role === 'TP' && ['faculty', 'ci', 'dean'].includes(u.position)) || u.role === 'NTP';
+export const isEvaluatee = (u) => (u.role === 'TP' && ['faculty', 'ci', 'dean', 'principal', 'chair', 'aprincipal', 'shead'].includes(u.position)) || u.role === 'NTP';
 
 export const userById = (db, id) => db.users.find((u) => u.id === id);
 export const deptName = (db, id) => db.departments.find((d) => d.id === id)?.name || id;
@@ -423,7 +450,10 @@ export const directors = (db) => db.users.filter((u) => active(u) && u.role === 
  */
 export function instrumentFor(db, tt, group, dept = null, variant = null) {
   // a form with no questions yet is still being built: it is not used, so the next form in line applies
-  const list = db.instruments.filter((i) => i.targetType === tt && i.group === group && i.active !== false && i.items?.length > 0);
+  const usable = (i) => i.group === group && i.active !== false && i.items?.length > 0;
+  // FR24: students rate a chair, AP or SH who teaches on their school's student tool, unless HR made one for them
+  if (group === 'ST' && LEADER_TEACHING[tt] && !db.instruments.some((i) => i.targetType === tt && usable(i))) tt = LEADER_TEACHING[tt];
+  const list = db.instruments.filter((i) => i.targetType === tt && usable(i));
   const v = (i) => i.variant || null;
   return (variant && dept && list.find((i) => v(i) === variant && i.dept === dept))
     || (variant && list.find((i) => v(i) === variant && !i.dept))
@@ -604,7 +634,7 @@ export function formulaFor(db, periodId, tt, dept) {
  * { scheduled } also counts one that starts with the next period, { drafts } also one HR is still preparing.
  */
 export const formGroups = (db, tt, { scheduled = false, drafts = false } = {}) => [...new Set(db.instruments.filter((i) => {
-  if (i.targetType !== tt) return false;
+  if (i.targetType !== tt && !(i.group === 'ST' && LEADER_TEACHING[tt] === i.targetType)) return false; // FR24: the student tool of their school
   const s = toolStatus(i);
   return (s === 'in-use' && i.items?.length > 0) || (s === 'scheduled' && (scheduled || drafts)) || (s === 'draft' && drafts);
 }).map((i) => i.group))];
@@ -679,7 +709,8 @@ export const hasFinal = (r) => r.final != null;
 /** Everyone who is evaluated; for a closed period, those who were evaluated then. */
 export function targetsOf(db, periodId = null) {
   const kept = periodId && periodById(db, periodId)?.people;
-  return db.users.filter((u) => (kept ? kept[u.id] : targetType(db, u)));
+  const p = periodId && periodById(db, periodId);
+  return db.users.filter((u) => (kept ? kept[u.id] : targetType(db, u) && ratedIn(db, p, u)));
 }
 /**
  * Where an evaluator group counts now: { categories, list }. list says it in words: formulas in use or being prepared,
@@ -715,7 +746,7 @@ export function storeResults(db, p) {
   const at = new Date().toISOString();
   db.results = (db.results || []).filter((r) => r.periodId !== p.id);
   // the category and department each person had in this period (a reopened period keeps the ones it has)
-  p.people = { ...Object.fromEntries(targetsOf(db).map((u) => [u.id, { type: targetType(db, u), dept: u.dept ?? null }])), ...(p.people || {}) };
+  p.people = { ...Object.fromEntries(targetsOf(db).filter((u) => ratedIn(db, p, u)).map((u) => [u.id, { type: targetType(db, u), dept: u.dept ?? null }])), ...(p.people || {}) };
   for (const r of computeAll(db, p.id)) {
     const rec = r.formula.id && (db.formulas || []).find((f) => f.id === r.formula.id);
     db.results.push({ periodId: p.id, targetId: r.targetId, data: {
@@ -763,7 +794,7 @@ export function expectedAssignments(db, periodId) {
   for (const u of db.users) if (on.has(u.id) && u.role !== 'ST') { if (!raters.has(u.dept)) raters.set(u.dept, []); raters.get(u.dept).push([u, groupsOf(db, u)]); }
   const classes = new Map();
   for (const s of db.sections) if (!isExemptSection(s) && inTerm(p, s)) { if (!classes.has(s.facultyId)) classes.set(s.facultyId, []); classes.get(s.facultyId).push(s); }
-  for (const t of targetsOf(db).filter(active)) {
+  for (const t of targetsOf(db).filter((u) => active(u) && ratedIn(db, p, u))) {
     const dept = personIn(db, periodId, t).dept;
     if (!periodCovers(p, dept)) continue;
     // only the groups that count in this person's formula (a department's own formula included) get tasks

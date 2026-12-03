@@ -237,7 +237,7 @@ These answer "it is easy to make": each is something a form and a spreadsheet ca
 | **Participation forecast** | Early-warning analytics | Pace since the period opened predicts, per class, whether half + 1 will be reached by the deadline; at-risk classes are shown on Progress and warned to the teacher, department heads and HR once a day. | TC-58 |
 | **Development follow-up** | Watermark Faculty Success, Interfolio | A plan for each Fair/Poor rating (areas, actions, review date), confirmed by the person and compared with the next term's rating, area by area. | TC-59, TC-60 |
 
-The developer test of 20 November 2026 found six defects; they are fixed and re-tested: the 2,000-character comment limit (TC-61), an empty form going live (TC-62), class lists over 64 KB (TC-63), Clinical Instructor weights 40/40/20 with the Program Chair (TC-64), and the VP approval box printing on the UB printouts. The missing HRMC tools for FR24 (PC/AP and SH by faculty, AP/PC/SH by Dean/Principal) are still to be encoded.
+The developer test of 20 November 2026 found six defects; they are fixed and re-tested: the 2,000-character comment limit (TC-61), an empty form going live (TC-62), class lists over 64 KB (TC-63), Clinical Instructor weights 40/40/20 with the Program Chair (TC-64), and the VP approval box printing on the UB printouts. The HRMC tools for FR24 (PC/AP and SH by faculty, AP/PC/SH by Dean/Principal) are now encoded (2 December 2026): program chairs, assistant principals and subject heads are rated, and principals like deans (TC-156).
 
 ## Ideas taken from similar systems
 

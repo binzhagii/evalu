@@ -416,6 +416,10 @@ export function Classes() {
   const [tab, setTab] = useTab(tabs, 'import');
   const past = isPastClass(db, { term });
   const [adding, setAdding] = useState(false);
+  const [addTo, setAddTo] = useState(null); // the class that gets another teacher (e.g. a substitute)
+  // the other teachers of the same class (same section and subject this semester), e.g. the teacher and a substitute
+  const coTeachers = (s) => ofTerm.filter((x) => x.id !== s.id && !x.replaced && x.code.toLowerCase() === s.code.toLowerCase() && x.subject.toLowerCase() === s.subject.toLowerCase()).map((x) => userById(db, x.facultyId)?.name).filter(Boolean);
+  if (addTo) return <AddTeacher s={addTo} others={coTeachers(addTo)} faculty={faculty} onDone={(m) => { setAddTo(null); if (m) setMsg(m); }} />;
   if (adding) {
     return (
       <Screen title={`Add a class to ${termLabel(term)}`} backTo="All classes" onBack={() => setAdding(false)}>
@@ -489,14 +493,14 @@ export function Classes() {
           <thead><tr><th>Section</th><th>Subject</th><th>Teacher</th><th>Department</th><th>Students</th><th>Type of class (decides the form)</th><th>Evaluated?</th><th /></tr></thead>
           <tbody>{rows.map((s) => (
             <tr key={s.id}>
-              <td>{s.code}</td><td>{s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{deptName(db, s.dept)}</td><td>{s.studentIds.length}</td>
+              <td>{s.code}</td><td>{s.subject}</td><td>{userById(db, s.facultyId)?.name}{coTeachers(s).length > 0 && <div className="muted small">also taught by {coTeachers(s).join(', ')}</div>}</td><td>{deptName(db, s.dept)}</td><td>{s.studentIds.length}</td>
               <td>{isExemptSection(s) ? <span className="muted">—</span> : (
                 <Select value={s.classType || ''} onChange={(v) => act('setClassType', { sectionId: s.id, classType: v })} aria-label={`Type of class for ${s.code}`}>
                   {classTypesFor(userById(db, s.facultyId)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </Select>
               )}</td>
               <td>{s.replaced ? <Badge kind="muted">replaced by {s.replaced.by}</Badge> : isExemptSection(s) ? <Badge kind="muted">not evaluated</Badge> : <Badge kind="completed">yes</Badge>}</td>
-              <td>{!s.replaced && <QrButton sections={[s]} />}{!past && !s.replaced && <button className="ghost" onClick={async () => { const out = isExemptSection(s); if (out || await ask(`Don't evaluate ${s.code}?`, `The students of ${s.code} · ${s.subject} would not evaluate this class.`, { ok: "Don't evaluate" })) act('setSectionEvaluated', { sectionId: s.id, evaluated: out }); }}>{isExemptSection(s) ? 'Evaluate' : "Don't evaluate"}</button>}{!used.has(s.id) && <button className="ghost" onClick={async () => { if (await ask(`Delete section ${s.code}?`, `${s.code} · ${s.subject} and its class list will be removed.`, { ok: 'Delete section', danger: true })) act('deleteSection', { sectionId: s.id }); }}>Delete</button>}</td>
+              <td>{!s.replaced && <QrButton sections={[s]} />}{!past && !s.replaced && !isExemptSection(s) && <button className="ghost" onClick={() => { setMsg(''); setAddTo(s); }}>Add a teacher</button>}{!past && !s.replaced && <button className="ghost" onClick={async () => { const out = isExemptSection(s); if (out || await ask(`Don't evaluate ${s.code}?`, `The students of ${s.code} · ${s.subject} would not evaluate this class.`, { ok: "Don't evaluate" })) act('setSectionEvaluated', { sectionId: s.id, evaluated: out }); }}>{isExemptSection(s) ? 'Evaluate' : "Don't evaluate"}</button>}{!used.has(s.id) && <button className="ghost" onClick={async () => { if (await ask(`Delete section ${s.code}?`, `${s.code} · ${s.subject} and its class list will be removed.`, { ok: 'Delete section', danger: true })) act('deleteSection', { sectionId: s.id }); }}>Delete</button>}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -504,6 +508,31 @@ export function Classes() {
         </>}
       </Card>}
     </>
+  );
+}
+
+/** Another teacher for a class, e.g. a substitute while the teacher is on leave: the students evaluate both. */
+function AddTeacher({ s, others, faculty, onDone }) {
+  const { db, act } = useApp();
+  const [who, setWho] = useState('');
+  const teaching = new Set([s.facultyId, ...db.sections.filter((x) => x.code.toLowerCase() === s.code.toLowerCase() && x.subject.toLowerCase() === s.subject.toLowerCase() && (x.term || null) === (s.term || null) && !x.replaced).map((x) => x.facultyId)]);
+  const choices = faculty.filter((u) => !teaching.has(u.id));
+  const add = async () => {
+    const t = userById(db, who);
+    if (!(await ask(`Add ${t.name} to ${s.code} · ${s.subject}?`, `The ${plural(s.studentIds.length, 'student')} of this class will evaluate both ${userById(db, s.facultyId)?.name} and ${t.name}, each in a separate evaluation. Each teacher's rating counts only their own evaluation. Students who already evaluated ${userById(db, s.facultyId)?.name} keep that answer and get one more for ${t.name}.`, { ok: 'Add teacher' }))) return;
+    const r = await act('addClassTeacher', { sectionId: s.id, facultyId: who });
+    if (r) onDone(`${r.to} now also teaches ${r.code} · ${r.subject}. Its ${plural(r.students, 'student')} evaluate both teachers${r.evaluations?.added ? `: ${plural(r.evaluations.added, 'new evaluation')} created` : ''}.`);
+  };
+  return (
+    <Screen title={`Add a teacher to ${s.code} · ${s.subject}`} backTo="All classes" onBack={() => onDone(null)}>
+      <div className="note">Use this when <b>another teacher also teaches this class</b>, for example a <b>substitute</b> while {userById(db, s.facultyId)?.name} is on leave. Both teachers are evaluated by the class, each in a separate evaluation, and each teacher's rating counts only their own. If the substitute should be evaluated <b>instead of</b> the teacher, import the class list with the substitute and choose "was replaced".</div>
+      <p><b>Teaching now:</b> {[userById(db, s.facultyId)?.name, ...others].join(', ')} · <b>{plural(s.studentIds.length, 'student')}</b></p>
+      <div className="row">
+        <label>Teacher to add<br /><Select value={who} onChange={setWho}><option value="">Choose the teacher…</option>{choices.map((u) => <option key={u.id} value={u.id}>{u.name} · {deptName(db, u.dept)}</option>)}</Select></label>
+      </div>
+      <div className="row"><button disabled={!who} onClick={add}>Add teacher</button><button className="ghost" onClick={() => onDone(null)}>Cancel</button></div>
+      <p className="muted small">The class list stays the same for both. If you import this class list again later and it lists only one teacher, evalU asks about the other one: choose "Both teach it" to keep both.</p>
+    </Screen>
   );
 }
 
@@ -577,7 +606,7 @@ function ClassProgress({ title, period: p, secs }) {
     if (only === 'risk') return participationForecast(db, p.id, s.id)?.status === 'at-risk';
     const st = sectionStats(db, p.id, s.id);
     return only === 'low' ? st.required && st.belowHalf : st.required && !st.belowHalf;
-  });
+  }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }) || a.subject.localeCompare(b.subject)); // a class's teachers (e.g. a substitute) side by side
   const depts = db.departments.filter((d) => secs.some((s) => s.dept === d.id));
   const { rows, bar } = usePages(shown, `${only}|${dept}`, 10);
   return (
@@ -609,7 +638,7 @@ const AUDIT_LABEL = {
   setGroupWeight: 'Changed a weight', closePeriod: 'Closed a period', reopenPeriod: 'Reopened a period', createPeriod: 'Created a period',
   submitEvaluation: 'Submitted an evaluation', recordResultRequest: 'Released results through a dean', signIn: 'Signed in', signOut: 'Signed out',
   automaticReminders: 'Automatic reminders', resetData: 'Reset all data', showTempPassword: 'Viewed a temporary password',
-  setPolicy: 'Changed the evaluation policy', firstPasswordList: 'Downloaded first passwords', resendAccountEmail: 'Sent an account email again', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
+  setPolicy: 'Changed the evaluation policy', addClassTeacher: 'Added a teacher to a class', firstPasswordList: 'Downloaded first passwords', resendAccountEmail: 'Sent an account email again', setExemptWords: 'Changed the subjects not evaluated', setSectionEvaluated: 'Chose whether a class is evaluated', saveFormulaDraft: 'Saved a formula draft', followAllDepartments: 'Asked to follow all departments again', submitFormula: 'Submitted a formula for approval', approveFormula: 'Approved a formula (VP)', rejectFormula: 'Returned a formula (VP)', activateFormula: 'Activated a formula', createPlan: 'Made a development plan', updatePlan: 'Changed a development plan', acknowledgePlan: 'Read a development plan', closePlan: 'Closed a development plan', deleteFormulaDraft: 'Deleted a formula draft', returnToHR: 'Returned results to HR (VP)', verifyAudit: 'Checked the audit log', importClassList: 'Imported a class list',
 };
 export function AuditLog() {
   const { user } = useApp();

@@ -585,6 +585,9 @@ details.source li { margin:2px 0; }
 .comment-table .comment-cell { white-space:pre-wrap; min-width:240px; }
 .comment-table td .c-tags { margin-left:0; }
 .comment-table button.link { text-align:left; }
+.autosave.error { color:var(--bad); }
+.class-count { display:flex; flex-direction:column; gap:4px; margin:8px 0 4px; }
+.class-count .meter { flex:none; width:100%; }
 @media print { .c-tags, .comment-sum { display:none !important; } }
 /* class QR codes */
 .qr-overlay { position:fixed; inset:0; z-index:90; background:var(--bg); overflow:auto; padding:16px; }

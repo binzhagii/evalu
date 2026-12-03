@@ -4236,6 +4236,898 @@ export const UB_FORMS = [
     ]
    }
   ]
+ },
+ // FR24 (from "BY THE DEAN PC SH" and "BY THE FACULTY"): the Program Chair, Asst. Principal and Subject Head
+ {
+  "name": "Asst. Principal / Program Chair / Subject Head by the Dean / Principal",
+  "targetType": "PROGRAM_CHAIR",
+  "group": "DEAN",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 40,
+    "items": [
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the faculty"
+     },
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the students"
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the school."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the same."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the school/department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the instructor/teacher"
+     },
+     {
+      "text": "Assists the Dean/Principal in the preparation of the teaching load."
+     },
+     {
+      "text": "Discusses with the dean/principal programs/project that his/her department initiates"
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely and effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Reviews the syllabi/curriculum guide"
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teacher’s instructional materials."
+     },
+     {
+      "text": "Coordinates with the concerned students’ services to address specific needs and concerns of students"
+     },
+     {
+      "text": "Ensures that substitutes are available in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers under his/her supervision"
+     },
+     {
+      "text": "Solicits training needs from the teachers under her/his care."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulation and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department/school/ program goals and objectives."
+     },
+     {
+      "text": "Submits required documents on time"
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to communicate with the dean/principal as need arises"
+     },
+     {
+      "text": "Handles confidential and sensitive matter professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Demonstrates motivation of skills which allow a high possibility for achievement."
+     },
+     {
+      "text": "Strongly advises teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Ensures that teachers perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates teaching assignments appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Conducts regular faculty meetings as needed."
+     },
+     {
+      "text": "Conducts faculty meeting efficiently."
+     },
+     {
+      "text": "Models to the teachers’ professional development"
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Asst. Principal / Program Chair / Subject Head by the Dean / Principal",
+  "targetType": "ASST_PRINCIPAL",
+  "group": "PRIN",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 40,
+    "items": [
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the faculty"
+     },
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the students"
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the school."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the same."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the school/department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the instructor/teacher"
+     },
+     {
+      "text": "Assists the Dean/Principal in the preparation of the teaching load."
+     },
+     {
+      "text": "Discusses with the dean/principal programs/project that his/her department initiates"
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely and effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Reviews the syllabi/curriculum guide"
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teacher’s instructional materials."
+     },
+     {
+      "text": "Coordinates with the concerned students’ services to address specific needs and concerns of students"
+     },
+     {
+      "text": "Ensures that substitutes are available in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers under his/her supervision"
+     },
+     {
+      "text": "Solicits training needs from the teachers under her/his care."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulation and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department/school/ program goals and objectives."
+     },
+     {
+      "text": "Submits required documents on time"
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to communicate with the dean/principal as need arises"
+     },
+     {
+      "text": "Handles confidential and sensitive matter professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Demonstrates motivation of skills which allow a high possibility for achievement."
+     },
+     {
+      "text": "Strongly advises teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Ensures that teachers perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates teaching assignments appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Conducts regular faculty meetings as needed."
+     },
+     {
+      "text": "Conducts faculty meeting efficiently."
+     },
+     {
+      "text": "Models to the teachers’ professional development"
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Asst. Principal / Program Chair / Subject Head by the Dean / Principal",
+  "targetType": "SUBJECT_HEAD",
+  "group": "PRIN",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 40,
+    "items": [
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the faculty"
+     },
+     {
+      "text": "Discusses with the dean/principal any problem/issues and concerns of the students"
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the school."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the same."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the school/department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the instructor/teacher"
+     },
+     {
+      "text": "Assists the Dean/Principal in the preparation of the teaching load."
+     },
+     {
+      "text": "Discusses with the dean/principal programs/project that his/her department initiates"
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely and effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Reviews the syllabi/curriculum guide"
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teacher’s instructional materials."
+     },
+     {
+      "text": "Coordinates with the concerned students’ services to address specific needs and concerns of students"
+     },
+     {
+      "text": "Ensures that substitutes are available in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers under his/her supervision"
+     },
+     {
+      "text": "Solicits training needs from the teachers under her/his care."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulation and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department/school/ program goals and objectives."
+     },
+     {
+      "text": "Submits required documents on time"
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to communicate with the dean/principal as need arises"
+     },
+     {
+      "text": "Handles confidential and sensitive matter professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Demonstrates motivation of skills which allow a high possibility for achievement."
+     },
+     {
+      "text": "Strongly advises teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Ensures that teachers perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates teaching assignments appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Conducts regular faculty meetings as needed."
+     },
+     {
+      "text": "Conducts faculty meeting efficiently."
+     },
+     {
+      "text": "Models to the teachers’ professional development"
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Program Chair / Asst. Principal by the Faculty",
+  "targetType": "PROGRAM_CHAIR",
+  "group": "FAC",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Discusses during meetings the activities and programs consistent with continuous improvement efforts and attainment of instructional goals."
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the school."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the observation done."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the school/department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the instructor/teacher."
+     },
+     {
+      "text": "Assists the Dean/Principal in solving problems regarding the teaching loads."
+     },
+     {
+      "text": "Presents during meetings plans and programs for curriculum or school improvement."
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely manner."
+     },
+     {
+      "text": "Addresses identified problems and concerns in an effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Gives suggestions for the improvement of the syllabi and learning materials."
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teacher’s instructional materials."
+     },
+     {
+      "text": "Gives appropriate feedback to improve the teachers’ other assessment methods."
+     },
+     {
+      "text": "Recommends appropriate course/subject references."
+     },
+     {
+      "text": "Orients the students on the objectives, rules, and regulations of the school/program."
+     },
+     {
+      "text": "Assigns substitutes in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers to improve job performance."
+     },
+     {
+      "text": "Initiates professional development of teachers."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulation and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Disseminates punctually the updates on pertinent memos and circulars."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department/school/ program goals and objectives."
+     },
+     {
+      "text": "Facilitates sharing of knowledge and information."
+     },
+     {
+      "text": "Provides teachers’ opportunities for decision-making."
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to listen to the concerns of his/her subordinates."
+     },
+     {
+      "text": "Handles confidential and sensitive matter professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Demonstrates strong motivation of skills which allow a high possibility for achievement."
+     },
+     {
+      "text": "Supports teachers’ professional development opportunities."
+     },
+     {
+      "text": "Encourages teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Encourages teachers to perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates responsibilities or teaching assignments appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 30,
+    "items": [
+     {
+      "text": "Conducts faculty meetings as needed."
+     },
+     {
+      "text": "Conducts faculty meeting efficiently."
+     },
+     {
+      "text": "Identifies and addresses the needs of the school/program."
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Program Chair / Asst. Principal by the Faculty",
+  "targetType": "ASST_PRINCIPAL",
+  "group": "FAC",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Discusses during meetings the activities and programs consistent with continuous improvement efforts and attainment of instructional goals."
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the school."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the observation done."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the school/department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the instructor/teacher."
+     },
+     {
+      "text": "Assists the Dean/Principal in solving problems regarding the teaching loads."
+     },
+     {
+      "text": "Presents during meetings plans and programs for curriculum or school improvement."
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely manner."
+     },
+     {
+      "text": "Addresses identified problems and concerns in an effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Gives suggestions for the improvement of the syllabi and learning materials."
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teacher’s instructional materials."
+     },
+     {
+      "text": "Gives appropriate feedback to improve the teachers’ other assessment methods."
+     },
+     {
+      "text": "Recommends appropriate course/subject references."
+     },
+     {
+      "text": "Orients the students on the objectives, rules, and regulations of the school/program."
+     },
+     {
+      "text": "Assigns substitutes in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers to improve job performance."
+     },
+     {
+      "text": "Initiates professional development of teachers."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulation and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Disseminates punctually the updates on pertinent memos and circulars."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department/school/ program goals and objectives."
+     },
+     {
+      "text": "Facilitates sharing of knowledge and information."
+     },
+     {
+      "text": "Provides teachers’ opportunities for decision-making."
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to listen to the concerns of his/her subordinates."
+     },
+     {
+      "text": "Handles confidential and sensitive matter professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Demonstrates strong motivation of skills which allow a high possibility for achievement."
+     },
+     {
+      "text": "Supports teachers’ professional development opportunities."
+     },
+     {
+      "text": "Encourages teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Encourages teachers to perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates responsibilities or teaching assignments appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 30,
+    "items": [
+     {
+      "text": "Conducts faculty meetings as needed."
+     },
+     {
+      "text": "Conducts faculty meeting efficiently."
+     },
+     {
+      "text": "Identifies and addresses the needs of the school/program."
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Subject Head by the Faculty",
+  "targetType": "SUBJECT_HEAD",
+  "group": "FAC",
+  "dept": null,
+  "variant": null,
+  "categories": [
+   {
+    "name": "Planning, Supervision, Evaluation",
+    "weight": 20,
+    "items": [
+     {
+      "text": "Discusses during meetings the activities and programs consistent with continuous improvement and attainment of instructional goals."
+     },
+     {
+      "text": "Monitors the implementation of activities and plans in the department."
+     },
+     {
+      "text": "Observes classes of teachers, and gives feedback on the observation done."
+     },
+     {
+      "text": "Conducts consultation or conference with the teachers to address identified concerns."
+     },
+     {
+      "text": "Develops and implements plans for continuous improvement of the department."
+     },
+     {
+      "text": "Initiates research projects for the improvement of the teacher."
+     },
+     {
+      "text": "Assists the Principal/Assistant Principal in solving problems regarding the teaching loads."
+     },
+     {
+      "text": "Presents during meetings plans and programs for curriculum improvement."
+     },
+     {
+      "text": "Addresses identified problems and concerns in a timely manner."
+     },
+     {
+      "text": "Addresses identified problems and concerns in an effective manner."
+     },
+     {
+      "text": "Identifies strengths and weaknesses in programs to facilitate continuous improvement."
+     },
+     {
+      "text": "Suggests improvement of the syllabi and other learning materials."
+     },
+     {
+      "text": "Evaluates teachers’ test questions."
+     },
+     {
+      "text": "Evaluates teachers’ instructional materials."
+     },
+     {
+      "text": "Gives appropriate feedback to improve the teachers’ other assessment methods."
+     },
+     {
+      "text": "Recommends appropriate subject references."
+     },
+     {
+      "text": "Assigns substitutes in case of absence/s of the teachers under her/his supervision."
+     },
+     {
+      "text": "Coordinates with concerned offices/agencies for the training needs of the teachers to improve job performance."
+     },
+     {
+      "text": "Solicits training needs from the teachers under her/his care."
+     },
+     {
+      "text": "Initiates professional development of teachers under his/her care."
+     }
+    ]
+   },
+   {
+    "name": "Communication Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Disseminates clearly school policies, regulations, and related matters to guide teachers in the performance of their duties and responsibilities."
+     },
+     {
+      "text": "Disseminates punctually the updates on pertinent memos and circulars."
+     },
+     {
+      "text": "Encourages teamwork in the accomplishment of department goals and objectives."
+     },
+     {
+      "text": "Facilitates sharing of knowledge and information."
+     },
+     {
+      "text": "Provides teachers with opportunities for decision-making."
+     },
+     {
+      "text": "Is visible and available to teachers, students, and stakeholders for consultation, and other related concerns."
+     },
+     {
+      "text": "Finds time to listen to the concerns of his/her subordinates."
+     },
+     {
+      "text": "Handles confidential and sensitive matters professionally."
+     }
+    ]
+   },
+   {
+    "name": "Motivation Skills",
+    "weight": 25,
+    "items": [
+     {
+      "text": "Demonstrates strong motivation for skills that allow a high possibility for achievement."
+     },
+     {
+      "text": "Supports teachers’ professional development opportunities."
+     },
+     {
+      "text": "Encourages teachers to pursue graduate studies for professional advancement."
+     },
+     {
+      "text": "Encourages teachers to perform better."
+     },
+     {
+      "text": "Taps teachers’ potentials."
+     },
+     {
+      "text": "Commends teachers’ achievements and good performance."
+     },
+     {
+      "text": "Rotates responsibilities to teachers appropriately."
+     }
+    ]
+   },
+   {
+    "name": "Facilitation Skills",
+    "weight": 30,
+    "items": [
+     {
+      "text": "Conducts regular faculty meetings."
+     },
+     {
+      "text": "Conducts faculty meetings efficiently."
+     },
+     {
+      "text": "Identifies and addresses the needs of the department."
+     },
+     {
+      "text": "Involves the teachers in discussing issues and problems."
+     },
+     {
+      "text": "Solicits inputs from the teachers to promote effective decision-making."
+     },
+     {
+      "text": "Ensures the smooth and organized flow of discussion during meetings and related activities."
+     }
+    ]
+   }
+  ]
  }
 ];
 

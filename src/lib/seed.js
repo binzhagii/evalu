@@ -2,7 +2,7 @@
 // All names, criteria text and ratings below are SAMPLE data, editable in the app.
 // Used by the server (server/seed.js) to fill an empty database, and by the tests.
 // Passwords are not part of this data; the server hashes DEMO_PASSWORD for every account.
-import { UB_DEPARTMENTS, DEFAULT_EVALUATOR_GROUPS, generateTasks, runThresholdCheck, formForTask, targetType, termOf, effectiveWeights } from './logic.js';
+import { LEADER_RULES, UB_DEPARTMENTS, DEFAULT_EVALUATOR_GROUPS, generateTasks, runThresholdCheck, formForTask, targetType, termOf, effectiveWeights } from './logic.js';
 import { installUbForms } from './ubInstall.js';
 
 export const DEMO_PASSWORD = 'demo1234';
@@ -14,7 +14,7 @@ function rng(seed) {
 
 export function buildSeed() {
   const R = rng(2026);
-  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [], settings: { commentsWordForWord: true } };
+  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [], settings: { commentsWordForWord: true, lowLine350: true, leadersRated: true } };
   // the real UB departments; the sample people work in three of them (ids A, B and C) and in Basic Education
   db.departments = [
     { id: 'A', name: 'School of Information Technology (SIT)', kind: 'college' },
@@ -110,6 +110,7 @@ export function buildSeed() {
     NTP_STAFF: { NTPHEAD: 100 },
     NTP_HEAD: { NTPSTAFF: 100 },
     CI: { ST: 40, DEAN: 40, CHAIR: 20 }, // Clinical Instructors: same as college faculty (Scoring Rule Confirmation Form B2); HR can change them
+    ...structuredClone(LEADER_RULES), // FR24: blank until HR sets them, like the Dean's
   };
 
   const day = 86400000;
@@ -123,6 +124,8 @@ export function buildSeed() {
     { id: 'p3', name: 'AY 2025-26 Term 2 (sample)', deadline: iso(now - 90 * day), status: 'closed', releaseStage: 'dir', thresholdChecked: true, rules: rules(), depts: null, approvals: [] },
     { id: 'p4', name: 'AY 2026-27 Term 1 (current, sample)', deadline: iso(now + 5 * day), status: 'open', releaseStage: 'hr', thresholdChecked: false, rules: rules(), depts: null, approvals: [], openedAt: new Date(now - 16 * day).toISOString() },
   ];
+  // the sample periods are from before chairs, APs, SHs and principals were rated (FR24): they start with the next period
+  for (const p of db.periods) p.auto = { ...(p.auto || {}), leadersLater: true };
 
   const baseline = {}; // per-target quality
   db.users.forEach((u) => { if (targetType(db, u)) baseline[u.id] = 2.7 + R() * 1.25; });

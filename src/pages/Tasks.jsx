@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { takeScannedClass } from '../lib/scan';
 import { useApp } from '../lib/store';
 import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, hasOwnWords, toolMax, targetType, hasPlanBoxes, commentParts, packComment, groupName, policyFor, notStarted, hasRule, ruleWords, neededResponses } from '../lib/logic';
@@ -80,6 +80,7 @@ function TaskCard({ t, s, onOpen }) {
   const sec = db.sections.find((x) => x.id === t.sectionId);
   const ins = formForTask(db, t);
   const answered = t.draft ? Object.keys(t.draft.answers || {}).length : 0;
+  const cls = sec && db.classProgress?.[`${t.periodId}|${sec.id}`]; // how many of my class answered (a number only)
   return (
     <div className={`task-card ${s}`}>
       <div className="task-top">
@@ -93,6 +94,12 @@ function TaskCard({ t, s, onOpen }) {
         {s === 'completed' ? <Badge kind="completed">submitted</Badge> : <Badge kind={s}>{s === 'overdue' ? 'overdue' : dueText(p.deadline)}</Badge>}
         {t.draft && s !== 'completed' && ins && <span className="muted">{answered} of {ins.items.length} answered</span>}
       </div>
+      {cls && cls.size > 0 && (
+        <div className="class-count">
+          <Meter value={cls.answered / cls.size} mark={cls.rule ? cls.needed / cls.size : undefined} tone={!cls.rule || cls.answered >= cls.needed ? 'good' : 'bad'} />
+          <span className="muted small"><b>{cls.answered} of {cls.size}</b> in this class answered{cls.rule ? (cls.answered >= cls.needed ? ` · enough for the class to count (${cls.needed} needed)` : ` · ${cls.needed} needed for the class to count`) : ''}</span>
+        </div>
+      )}
       {onOpen && s !== 'overdue' && <button onClick={onOpen}>{t.draft ? 'Continue' : 'Start evaluation'} <Icon name="arrow" size={16} /></button>}
     </div>
   );
@@ -136,7 +143,7 @@ export function QuestionList({ ins, criteria, answers, errors = [], onAnswer }) 
 }
 
 function EvalForm({ taskId, onClose, onDone }) {
-  const { db, act } = useApp();
+  const { db, act, autosave } = useApp();
   const task = db.tasks.find((t) => t.id === taskId);
   const target = userById(db, task.targetId);
   const ins = formForTask(db, task);
@@ -154,6 +161,33 @@ function EvalForm({ taskId, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const answered = ins.items.filter((it) => answers[it.criterionId] != null).length;
 
+  // Autosave: a few seconds after each change, and when leaving the form. Saved in evalU (not on this device), so the
+  // answers are there on any phone or computer, another day. Only the person answering sees them; they still submit.
+  const [auto, setAuto] = useState({ state: task.draft ? 'saved' : 'idle', at: null, error: '' });
+  const latest = useRef(null), dirty = useRef(false), first = useRef(true), submitted = useRef(false);
+  useEffect(() => { latest.current = { answers, comment: finalComment }; }, [answers, finalComment]);
+  const flush = useCallback(async (opts) => {
+    if (!dirty.current || submitted.current) return;
+    dirty.current = false;
+    setAuto((a) => ({ ...a, state: 'saving' }));
+    const r = await autosave(taskId, latest.current, opts);
+    if (r.ok) setAuto({ state: 'saved', at: new Date(), error: '' });
+    else { dirty.current = true; setAuto({ state: 'error', at: null, error: r.error }); }
+  }, [autosave, taskId]);
+  useEffect(() => {
+    if (first.current) { first.current = false; return undefined; }
+    dirty.current = true;
+    setAuto((a) => ({ ...a, state: 'waiting' }));
+    const h = setTimeout(() => flush(), 2500);
+    return () => clearTimeout(h);
+  }, [answers, finalComment, flush]);
+  useEffect(() => {
+    const leave = () => { if (document.visibilityState === 'hidden') flush({ keepalive: true }); };
+    document.addEventListener('visibilitychange', leave);
+    window.addEventListener('pagehide', leave);
+    return () => { document.removeEventListener('visibilitychange', leave); window.removeEventListener('pagehide', leave); flush({ keepalive: true }); };
+  }, [flush]);
+
   const saveDraft = async () => {
     setBusy(true);
     const ok = await act('saveDraft', { taskId, answers, comment: finalComment });
@@ -169,8 +203,10 @@ function EvalForm({ taskId, onClose, onDone }) {
   const submit = async () => {
     // The server checks every answer, fixes the weights and encrypts the comment.
     setBusy(true);
+    submitted.current = true;
     const ok = await act('submitEvaluation', { taskId, answers, comment: finalComment });
     setBusy(false);
+    if (!ok) submitted.current = false;
     if (ok) onDone(`Your evaluation of ${target.name} was submitted. Thank you.`);
     else setConfirm(false);
   };
@@ -213,9 +249,12 @@ function EvalForm({ taskId, onClose, onDone }) {
       <div className="action-bar">
         {!confirm ? (
           <>
-            <span className="muted">{answered === ins.items.length ? 'All items answered. Ready to submit.' : `${ins.items.length - answered} item(s) left`}</span>
+            <span className="muted">{answered === ins.items.length ? 'All items answered. Ready to submit.' : `${ins.items.length - answered} item(s) left`}
+              <span className={`autosave ${auto.state}`} role="status">{auto.state === 'saving' || auto.state === 'waiting' ? ' · Saving…'
+                : auto.state === 'saved' ? ` · Saved automatically${auto.at ? ` at ${auto.at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
+                  : auto.state === 'error' ? ` · Not saved: ${auto.error} Your answers are still on this screen.` : ''}</span></span>
             <div className="row">
-              <button className="ghost" onClick={saveDraft} disabled={busy}>{busy ? 'Saving…' : 'Save and finish later'}</button>
+              <button className="ghost" onClick={saveDraft} disabled={busy}>{busy ? 'Saving…' : 'Finish later'}</button>
               <button onClick={tryConfirm} disabled={busy}>Submit evaluation</button>
             </div>
           </>
