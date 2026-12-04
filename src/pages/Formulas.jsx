@@ -4,8 +4,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
+<<<<<<< HEAD
   TARGET_TYPES, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, formGroups, formulaKey, methodOf, methodList,
   defaultFormula, policyFor, periodById, validateFormula, computeFinal, formulaWords, deptName,
+=======
+  AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, formGroups, formulaKey, formulaSnapshot, methodOf, methodList,
+  defaultFormula, currentPolicy, policyFor, periodById, validateFormula, computeFinal, formulaWords, howInWords, computeTarget, targetsOf, targetTypesOf, evaluateeRoles, evaluateeRoleName, deptName, groupName,
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 } from '../lib/logic';
 import { Card, Select, Badge, Tabs, ask, useNav, useNavArgs, usePages } from '../ui';
 import { AddGroup, BothLevels, Overview, OwnFormulas, Shares, TryIt, formulaNow } from './FormulaParts';
@@ -91,6 +96,7 @@ function FormulaForm({ f, setF, groupNames, readOnly, onEditGroup, onAddGroup })
   );
 }
 
+<<<<<<< HEAD
 /** Scoring & calculation (HR) and Formula approvals (VPs): one part at a time, chosen in the bar above. */
 export default function Formulas() {
   const { db, user } = useApp();
@@ -120,6 +126,53 @@ export default function Formulas() {
       {tab === 'formulas' && <Overview onOpen={(tt, dept) => open({ tt, dept })} />}
       {tab === 'history' && <><PastFormulas />{isHR && <OldResultsCheck db={db} />}</>}
     </>
+=======
+/** "Try it": the current formula and the new one side by side, on one example and on a past period. */
+function TryIt({ db, tt, dept, draft, baseline }) {
+  if (!draft.method || !draft.components.length || !draft.missing) return <div className="fx-try"><h4>Try it</h4><p className="muted">Answer questions 1 to 3 above, then you can try the formula here.</p></div>;
+  return <TryItReady db={db} tt={tt} dept={dept} draft={draft} baseline={baseline} />;
+}
+function TryItReady({ db, tt, dept, draft, baseline }) {
+  const groups = [...new Set([...baseline.components, ...draft.components].map((c) => c.group))];
+  const [scores, setScores] = useState(() => Object.fromEntries(groups.map((g) => [g, SAMPLE[g] ?? 3.5])));
+  const sc = Object.fromEntries(groups.map((g) => [g, scores[g] === '' || scores[g] == null ? null : Number(scores[g])]));
+  const now = computeFinal(baseline, sc), next = computeFinal(draft, sc);
+  const closed = db.periods.filter((p) => p.status === 'closed');
+  const [pid, setPid] = useState(closed.at(-1)?.id || '');
+  const [showList, setShowList] = useState(false);
+  const people = targetsOf(db).filter((u) => targetTypesOf(db, u).includes(tt) && (!dept || u.dept === dept));
+  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id, { targetType: tt }).final, next: computeTarget(db, pid, u.id, { formula: draft, targetType: tt }).final }))
+    .filter((r) => r.now != null || r.next != null) : []), [db, pid, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = real.filter((r) => r.now !== r.next);
+  const tag = (r) => (r.final == null ? <Badge kind="overdue">no rating</Badge> : null);
+  return (
+    <div className="fx-try">
+      <h4>Try it</h4>
+      <p className="muted small">Type example ratings. Leave a box empty to see what happens when a group has no rating.</p>
+      <div className="row">{groups.map((g) => (
+        <label key={g} className="inline">{groupName(db, g)} <input type="number" step="0.01" min="1" max="4" className="tiny" value={scores[g] ?? ''} placeholder="none" onChange={(e) => setScores({ ...scores, [g]: e.target.value })} /></label>
+      ))}</div>
+      <div className="fx-compare">
+        <div><span className="muted">Now</span><b>{fmt(now.final)}</b>{tag(now)}<span className="muted small">{plainHow(now)}</span></div>
+        <div className="fx-arrow">→</div>
+        <div><span className="muted">With this formula</span><b>{fmt(next.final)}</b>{tag(next)}<span className="muted small">{plainHow(next)}</span></div>
+      </div>
+      {closed.length > 0 && (
+        <p>
+          On <Select value={pid} onChange={setPid}>{closed.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>:{' '}
+          <b>{changed.length} of {real.length}</b> {evaluateeRoleName(db, tt).toLowerCase()} would get a different rating.{' '}
+          {changed.length > 0 && <button className="link" onClick={() => setShowList(!showList)}>{showList ? 'Hide' : 'See who'}</button>}
+          <span className="muted small"> (Nothing is changed: this is only a test.)</span>
+        </p>
+      )}
+      {showList && changed.length > 0 && (
+        <table>
+          <thead><tr><th>Name</th><th>Now</th><th>With this formula</th></tr></thead>
+          <tbody>{changed.map((r) => <tr key={r.u.id}><td>{r.u.name}</td><td>{fmt(r.now)}</td><td><b>{fmt(r.next)}</b></td></tr>)}</tbody>
+        </table>
+      )}
+    </div>
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   );
 }
 
@@ -130,13 +183,24 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
   const names = Object.fromEntries((db.evaluatorGroups || []).map((g) => [g.id, g.name]));
   const words = (formula) => formulaWords(formula, names);
   const isHR = user.role === 'HR';
+<<<<<<< HEAD
   const versions = (db.formulas || []).filter((f) => f.key === formulaKey(tt, dept || null));
+=======
+  const types = evaluateeRoles(db).filter((r) => r.active !== false && formGroups(db, r.id).length).map((r) => r.id);
+  const pendingAll = (db.formulas || []).filter((f) => f.status === 'pending');
+  const [tt, setTt] = useState(() => (!isHR && pendingAll[0]?.targetType) || types[0]);
+  const deptKeys = [...new Set((db.formulas || []).filter((f) => f.targetType === tt && f.dept).map((f) => f.dept))];
+  const [dept, setDept] = useState(() => (!isHR && pendingAll[0]?.dept) || '');
+  const key = formulaKey(tt, dept || null);
+  const versions = (db.formulas || []).filter((f) => f.key === key).sort((a, b) => b.version - a.version);
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   const active = versions.find((f) => f.status === 'active');
   const working = versions.find((f) => ['draft', 'pending', 'approved', 'scheduled', 'rejected'].includes(f.status));
   const follow = !!working?.meta.follow; // it would give up its own formula
   const baseline = formulaNow(db, tt, dept || null); // a department without its own formula uses the one for all departments
   const editable = isHR && working && !follow && ['draft', 'rejected'].includes(working.status);
   const [f, setF] = useState(null);
+<<<<<<< HEAD
   const [msg, setMsg] = useState(null);
   const [part, setPart] = useState('formula');
   const [screen, setScreen] = useState(null); // 'add' (a group to this formula), 'group' (edit one), 'new' (create one)
@@ -156,6 +220,22 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
     config.name = `${name}${dept ? ` – ${only}` : ''}`;
     // a department's first formula has its own dates, not those of the formula it is copied from
     if (dept && config.dept !== dept) { config.effectiveFrom = ''; config.effectiveUntil = ''; }
+=======
+  const [msg, setMsg] = useState('');
+  useEffect(() => { setF(working ? structuredClone(working.config) : null); }, [working?.id, working?.status]); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
+  const groups = formGroups(db, tt);
+  const errs = f ? validateFormula(f, { allowedGroups: groups, groupNames: names }) : [];
+  const editable = isHR && working && ['draft', 'rejected'].includes(working.status);
+  const dirty = working && f && JSON.stringify(f) !== JSON.stringify(working.config);
+  const who = `${evaluateeRoleName(db, tt)}${dept ? ` (${deptName(db, dept)} only)` : ''}`;
+
+  // start from the formula in use (a copy), or from nothing (HR decides every part)
+  const start = async (from, blank = false) => {
+    const config = blank
+      ? { method: '', methodVersion: 1, components: [], expression: '', missing: '', minGroups: 1, participation: { percent: currentPolicy(db).participationPercent, plusOne: currentPolicy(db).participationPlusOne }, effectiveFrom: '', effectiveUntil: '', rounding: { decimals: 2, method: 'HALF_UP' } }
+      : structuredClone(from?.config ?? baseline);
+    config.name = `${evaluateeRoleName(db, tt)}${dept ? ` – ${deptName(db, dept)}` : ''}`;
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     config.effectiveFrom ||= ''; config.effectiveUntil ||= '';
     delete config.id; delete config.version; delete config.key; delete config.dept;
     if (await act('saveFormulaDraft', { targetType: tt, dept: dept || null, config })) { setPart('formula'); setMsg('Make your changes below, try them, then send them to the VP.'); }
@@ -197,8 +277,24 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
       {bar}
       <button className="ghost back" onClick={() => onOpen(dept ? { tt, dept: '' } : null)}>‹ {dept ? `${name} (all departments)` : 'All formulas'}</button>
       {msg && <div className="note ok">{msg}</div>}
+<<<<<<< HEAD
       <Card className="fx-head">
         <h2>{name}{dept && <span className="muted"> · only {only}</span>}</h2>
+=======
+      {!isHR && pendingAll.length > 0 && (
+        <Card title={`Waiting for your approval (${pendingAll.length})`}>
+          <ul>{pendingAll.map((p) => <li key={p.id}><button className="link" onClick={() => { setTt(p.targetType); setDept(p.dept || ''); }}>{p.config.name}</button> <span className="muted">· sent by {p.meta.submittedBy}</span></li>)}</ul>
+        </Card>
+      )}
+      <Card title="Scoring percentages and final calculation" actions={<span className="row" style={{ margin: 0 }}>
+        <Select value={tt} onChange={(v) => { setTt(v); setDept(''); setMsg(''); }} aria-label="Who is evaluated">{types.map((x) => <option key={x} value={x}>{evaluateeRoleName(db, x)}</option>)}</Select>
+        <Select value={dept} onChange={(v) => { setDept(v); setMsg(''); }} aria-label="Department">
+          <option value="">All departments</option>
+          {db.departments.filter((d) => isHR || deptKeys.includes(d.id)).map((d) => <option key={d.id} value={d.id}>Only {d.name}</option>)}
+        </Select>
+      </span>}>
+        <p className="muted">{isHR ? 'Choose who is evaluated, change the percentages or averaging method, preview and test the result, then send it for VP approval.' : 'HR changes the scoring rule and sends it to you. Check it with "Try it", then approve it or return it to HR. Old results never change.'}</p>
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
         <div className="fx-now">
           <span className="muted">Counts now{dept && !active ? ' (same as all departments)' : ''}:</span>
           <b className="fx-sentence">{words(baseline)}</b>

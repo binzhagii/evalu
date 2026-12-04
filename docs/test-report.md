@@ -1,8 +1,14 @@
 # evalU validation test report
 
+<<<<<<< HEAD
 Run: 2026-12-04T07:43:41.803Z · Node v26.13.0 · code version 1e43642 · fresh test database with the sample data
 
 **Result: 168 of 168 test cases passed.**
+=======
+Run: 2026-11-21T08:59:46.195Z · Node v26.13.1 · code version 91d9792 · fresh test database with the sample data
+
+**Result: 65 of 65 test cases passed.**
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 
 Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.
 Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;
@@ -75,6 +81,7 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-60 | HR-configurable evaluator groups | HR adds a Department Head group and assigns it to a staff account; the catalog and membership persist | {"group":true,"membership":true} | {"group":true,"membership":true} | PASS |
 | TC-61 | Evaluator group access control | A student cannot add an evaluator group; HR cannot apply a group to an unknown category | {"student":403,"invalidCategory":400} | {"student":403,"invalidCategory":400} | PASS |
 | TC-62 | Versioned computation modules | A new algorithm version can be registered without changing the prior version used by saved formulas | {"old":3.5,"new":4,"oldAgain":3.5,"duplicateRejected":true} | {"old":3.5,"new":4,"oldAgain":3.5,"duplicateRejected":true} | PASS |
+<<<<<<< HEAD
 | TC-63 | Margin of error (95%) | Class of 10, 6 answered (3.2, 3.4, 3.6, 3.0, 3.8, 3.6); then all 10 answered | [0.21,0] | [0.21,0] | PASS |
 | TC-64 | Form reliability (Cronbach's alpha) | 4 evaluations x 3 questions: (2,3,3) (3,3,4) (4,4,4) (1,2,2) | ["0.95","Excellent"] | ["0.95","Excellent"] | PASS |
 | TC-65 | Participation forecast | Opened 10 days ago, 5 days left, class of 10 (needs 6): 3 answered; 5 answered; then who is warned | {"three":"at-risk 4","five":"on-track 7","warned":["dean","hr","teacher"]} | {"three":"at-risk 4","five":"on-track 7","warned":["dean","hr","teacher"]} | PASS |
@@ -178,5 +185,10 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-163 | FR19 low items | A database from before (line 3.00): a closed period, an open one people answered in, an open one nobody answered, the rules for new periods; then one where HR had saved 3.20 | {"closed":3,"openAnswered":3,"openEmpty":3.5,"next":3.5,"hrSaved":{"closed":3.2,"openEmpty":3.2,"next":3.2}} | {"closed":3,"openAnswered":3,"openEmpty":3.5,"next":3.5,"hrSaved":{"closed":3.2,"openEmpty":3.2,"next":3.2}} | PASS |
 | TC-166 | Substitute teacher | A class some students already answered gets a substitute (Add a teacher): evaluations of each teacher; answers kept; each teacher's classes; the same teacher again; a class of an earlier semester | {"everyStudentBoth":true,"answersKept":true,"mainClasses":"unchanged","subClass":"own","again":false,"past":false} | {"everyStudentBoth":true,"answersKept":true,"mainClasses":"unchanged","subClass":"own","again":false,"past":false} | PASS |
 | TC-167 | FR24 leaders rated | The current sample period (already answered) leaves them out; the next period: who rates the Program Chair, Asst. Principal, Subject Head and Principal, on which UB tool; students of a chair who teaches; HR sets the chair's percentages | {"current":0,"chair":{"by":["DEAN","FAC"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Program Chair / Asst. Principal by the Faculty"]},"ap":{"by":["FAC","PRIN"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Program Chair / Asst. Principal by the Faculty"]},"sh":{"by":["FAC","PRIN"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Subject Head by the Faculty"]},"principal":{"type":"DEAN","tool":"Dean / Principal by the Faculty"},"teaching":"Faculty by the Students (Lecture classes, tertiary)","final":3.5} | {"current":0,"chair":{"by":["DEAN","FAC"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Program Chair / Asst. Principal by the Faculty"]},"ap":{"by":["FAC","PRIN"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Program Chair / Asst. Principal by the Faculty"]},"sh":{"by":["FAC","PRIN"],"tools":["Asst. Principal / Program Chair / Subject Head by the Dean / Principal","Subject Head by the Faculty"]},"principal":{"type":"DEAN","tool":"Dean / Principal by the Faculty"},"teaching":"Faculty by the Students (Lecture classes, tertiary)","final":3.5} | PASS |
+=======
+| TC-63 | Dynamic evaluator and evaluatee roles | One person receives two evaluatee roles and assignments remain category-specific | {"roles":2,"taskTypes":2,"computeTypes":2} | {"roles":2,"taskTypes":2,"computeTypes":2} | PASS |
+| TC-64 | Predefined access profiles | Custom access role labels map to a fixed server permission profile; student access cannot create roles | {"templateRole":"NTP","customLabel":true,"studentDenied":403,"studentTemplateDenied":400} | {"templateRole":"NTP","customLabel":true,"studentDenied":403,"studentTemplateDenied":400} | PASS |
+| TC-65 | Role archival and history | Deleting roles with assignments archives them without removing account or task references | {"evalRoleArchived":true,"accountReferenceKept":true,"taskReferenceKept":true,"accessRoleArchived":true} | {"evalRoleArchived":true,"accountReferenceKept":true,"taskReferenceKept":true,"accessRoleArchived":true} | PASS |
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 
 Limits of this report: these are developer-run functional, security and integration tests on simulated data. They do not replace the stakeholder evaluation (ISO/IEC 25010 questionnaire) or confirmation of the rules by HRMC.

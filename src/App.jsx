@@ -1,7 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './lib/store';
+<<<<<<< HEAD
 import { ROLES, POSITIONS, isTeacher, isEvaluatee } from './lib/logic';
 import { Icon, Avatar, NavContext, NavArgsContext, AskHost } from './ui';
+=======
+import { ROLES, POSITIONS, isTeacher, accessRoleName, targetTypesOf } from './lib/logic';
+import { Icon, Avatar, NavContext, AskHost } from './ui';
+import { HROverview, VpOverview } from './pages/Overview';
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 import Tasks from './pages/Tasks';
 import { Accounts, MyAccount, ForcedPasswordChange } from './pages/Accounts';
 import { QR_KEY } from './lib/scan';
@@ -136,6 +142,7 @@ function navFor(user, db) {
       ['policy', 'Evaluation rules', 'form', <Policy key="policy" />, 'Change participation, rating, and release rules'],
       ['audit', 'Change history', 'lock', <AuditLog key="audit" />, 'Review a record of important actions and changes'],
     );
+    if (targetTypesOf(db, user).length) n.push(['my-results', 'My results', 'star', <MyResults />, 'Your own evaluation results']);
   } else if (user.role === 'DIR') {
     n.push(
       ['home', 'Overview', 'home', <VpOverview key="home" />, 'A summary of the results released to you'],
@@ -143,12 +150,20 @@ function navFor(user, db) {
       ['analytics', 'Analytics', 'trend', <Analytics key="analytics" />, 'Trends, department comparisons and low-rated items'],
       ['formulas', 'Formula approvals', 'scale', <Formulas key="formulas" />, 'Formulas HR sent you: what counts now, what would change, and why'],
     );
+    if (targetTypesOf(db, user).length) n.push(['my-results', 'My results', 'star', <MyResults />, 'Your own evaluation results']);
   } else {
     // Clinical Instructors are evaluated but don't evaluate anyone
+<<<<<<< HEAD
     if (user.position !== 'ci') n.push(['tasks', 'My evaluations', 'check', <Tasks key="tasks" />, 'The people you are asked to evaluate']);
     if (['dean', 'chair', 'principal', 'aprincipal'].includes(user.position)) n.push(['monitor', 'Department progress', 'chart', <Monitor key="monitor" deptOnly />, 'How many evaluations are done in your department']);
     if (user.position === 'dean' || user.position === 'principal') n.push(['dept', 'Department results', 'report', <DeptResults key="dept" />, 'Your department results, item by item']);
     if (isTeacher(user) || isEvaluatee(user) || db.periods.some((p) => p.people?.[user.id])) n.push(['results', 'My results', 'star', <MyResults key="results" />, 'Your evaluation results and your classes\' response progress']);
+=======
+    if (user.position !== 'ci') n.push(['tasks', 'My evaluations', 'check', <Tasks />, 'The people you are asked to evaluate']);
+    if (['dean', 'chair', 'principal', 'aprincipal'].includes(user.position)) n.push(['monitor', 'Department progress', 'chart', <Monitor deptOnly />, 'How many evaluations are done in your department']);
+    if (user.position === 'dean' || user.position === 'principal') n.push(['dept', 'Department results', 'report', <DeptResults />, 'Your department results, item by item']);
+    if (isTeacher(user) || user.position === 'dean' || user.role === 'NTP' || targetTypesOf(db, user).length) n.push(['results', 'My results', 'star', <MyResults />, 'Your evaluation results and your classes\' response progress']);
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   }
   n.push(
     ['notifs', 'Notifications', 'bell', <Notifications key="notifs" pages={n.map((x) => x[0])} />, 'Reminders and updates sent to you. Click one to open it'],
@@ -163,10 +178,15 @@ const HR_NAV_SECTIONS = [
   { label: '', keys: ['home'] },
   { label: 'Evaluation', keys: ['forms', 'periods', 'assign', 'monitor'] },
   { label: 'Results', keys: ['reports', 'analytics'] },
+<<<<<<< HEAD
   { label: 'How people are rated', keys: ['formulas', 'policy'] },
   { label: 'School records', keys: ['departments', 'accounts', 'classes'] },
   { label: 'Records', keys: ['audit'] },
   { label: '', keys: ['notifs', 'account'], bottom: true },
+=======
+  { label: 'System setup', keys: ['accounts', 'forms', 'formulas', 'policy'] },
+  { label: 'Other', keys: ['audit', 'notifs', 'account', 'my-results'] },
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 ];
 
 /** An error pinned to the top of the screen, so it is seen without scrolling. Closes by itself after 10 seconds. */
@@ -270,7 +290,7 @@ function Shell() {
           </nav>
           <div className="who">
             <Avatar name={user.name} />
-            <div className="who-text"><b>{user.name}</b><span>{position && position !== ROLES[user.role] ? position : ROLES[user.role]}</span></div>
+            <div className="who-text"><b>{user.name}</b><span>{position && position !== ROLES[user.role] ? position : accessRoleName(db, user.accessRoleId || user.role)}</span></div>
             <button className="icon-btn" onClick={logout} title="Log out" aria-label="Log out"><Icon name="logout" /></button>
           </div>
         </aside>

@@ -203,6 +203,7 @@ Pages with several parts have a **bar** at the top: one part shows at a time. Ad
 This is the single HR page for both evaluator percentages and the final-score method. The starting rules include College faculty 40 / 40 / 20 and Basic Education 40 / 20 / 20 / 20 (Table 6). The bar above has three parts: **Formulas**, **Evaluator groups** and **History**. Every category has its own formula: open it, click **Change formula**, set its evaluator groups and percentages, and try the result. Formula changes go through VP approval; each period keeps the formula version it started with. **Where it comes from** shows both levels of weights together (the percentage of each group, and the parts inside its tool). To add a rater (for example Peers): create the group under **Evaluator groups → New group** (name and members), then open a formula and click **Add a group to this formula** (group, tool, percentages). **Departments** lists the departments with their own formula; a department can also **follow all departments again** (a VP approves it). Evaluations are created only for the groups in the formula, so a department with its own formula gets only its own groups.
 
 #### Accounts
+<<<<<<< HEAD
 - **Import staff from a file**: deans, chairs, principals, office heads and staff (name, UB email, position, department or office).
 - **Add account**: enter a username, full name, role, position and department (students also choose their classes). The first password is the username (their ID); an email with it goes to their UB email.
 - **Only not signed in yet**: who still has their first password. **Send account email** sends it again; **Download for mail merge** gives a file with everyone's first password, for a mail merge or printed slips (recorded in Change history). **Show first password** shows one.
@@ -211,6 +212,13 @@ This is the single HR page for both evaluator percentages and the final-score me
 - **Departments & offices** (its own page): open one to see its people, its classes and its settings (rename, type, deactivate, move everyone to another one, delete). Changing the type first shows what it does: who would be rated differently, the formula now and then, and the raters that would be missing. A department where a group of the formula has nobody (for example no Program Chair) gets a warning. An **Office** (for example the Registrar) has a head and staff who evaluate each other. A closed period remembers the department and category each person had, so moving somebody later never changes a released rating; its results stay with the dean of that department.
 - **Edit**: change someone's name, role, department or classes.
 - **Reset password**: the password becomes their ID again (they must create a new one at the next sign-in), an email tells them, and they are signed out everywhere.
+=======
+- **Add account**: enter a username, full name, access role, position and department (students also choose their classes). The app shows a **temporary password once**, so write it down and give it to the person privately.
+- **Evaluation roles**: HR can add, rename and archive evaluator roles and evaluatee categories, assign one or more of each to an account, and build evaluation tasks for each category. Students and College Faculty remain protected built-in roles. Roles used by forms, tasks or results are archived instead of being erased.
+- **Access roles**: HR can create a custom access-role label using a predefined permission profile. The server continues to enforce the existing permission templates; HR cannot create arbitrary permissions or change a custom role's template after creation. Built-in access profiles remain protected.
+- **Edit**: change someone's name, access role, evaluator/evaluatee assignments, department or classes.
+- **Reset password**: gives the person a new temporary password and signs them out everywhere.
+>>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 - **Deactivate**: the person can't sign in any more and gets no new tasks. Their past evaluations stay in the reports. **Reactivate** undoes this.
 - Use the search box, the role filter and *Show deactivated* to find people.
 
