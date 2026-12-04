@@ -37,8 +37,14 @@ try {
   /* ---------- sign-in ---------- */
   assert.equal((await call('/api/auth/me')).status, 401);
   assert.equal((await call('/api/data')).status, 401, 'data needs sign-in');
-  assert.equal((await call('/api/auth/login', { body: { username: 'hr', password: 'nope' } })).status, 401);
-  assert.equal((await call('/api/auth/login', { body: { username: 'ghost', password: 'demo1234' } })).status, 401);
+  const wrongPw = await call('/api/auth/login', { body: { username: 'hr', password: 'nope' } });
+  assert.equal(wrongPw.status, 401);
+  assert.match(wrongPw.data.error, /^Incorrect password\./, 'an existing account: wrong password');
+  const noUser = await call('/api/auth/login', { body: { username: 'ghost', password: 'demo1234' } });
+  assert.equal(noUser.status, 401);
+  assert.match(noUser.data.error, /^No account uses this email or username/, 'an unknown account is named as such');
+  const noEmail = await call('/api/auth/login', { body: { username: 'nobody.here@ubaguio.edu', password: 'demo1234' } });
+  assert.match(noEmail.data.error, /^No account uses this email or username/, 'an unknown UB email too');
   assert.equal((await call('/api/auth/login', { body: { username: '', password: '' } })).status, 400);
 
   const hashes = sql.prepare('SELECT password_hash FROM users').all();

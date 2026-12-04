@@ -816,11 +816,13 @@ export const actions = {
       const chosen = Object.fromEntries(Object.entries(deptOf && typeof deptOf === 'object' ? deptOf : {}).filter(([, v]) => v));
       for (const v of Object.values(chosen)) schoolDept(db, v);
       const r = importClasses(db, { csv, listDept, term: t, drop: drop === true, deptOf: chosen, replace: Array.isArray(replace) && !preview ? replace : [] });
+      // column titles that are not recognised: nothing is read or saved (the Check file result names the missing columns)
+      if (r.fileCheck.stop && !preview) fail(`Missing column(s): ${r.fileCheck.missing.map((m) => m.label).join(', ')}. Check the file first.`);
       const suggested = db.sections.filter((s) => (s.term || null) === t && suggestClassType(db, s)).length;
       const out = { term: t, rows: r.rows, created: r.created, enrolled: r.enrolled, accounts: r.fresh.length, teachers: r.freshTeachers.length, existingStudents: r.existingStudents, duplicates: r.duplicates,
         dropped: r.dropped.slice(0, 100).map((x) => `${x.name} · ${x.code} ${x.subject}`), droppedCount: r.dropped.length, notInFile: r.notInFile.slice(0, 50).map((s) => `${s.code} · ${s.subject}`), suggested,
         warnings: r.warnings.slice(0, 50), errors: r.errors.slice(0, 50), errorCount: r.errors.length, corrected: r.corrected, guessed: r.guessed.slice(0, 500), guessedCount: r.guessedCount,
-        teacherChanges: r.teacherChanges, replaced: r.teacherChanges.filter((x) => x.replaced).length, removedOld: r.teacherChanges.reduce((n, x) => n + (x.removed || 0), 0), notEvaluated: r.notEvaluated.slice(0, 50).map((s) => `${s.code} · ${s.subject}`), notEvaluatedCount: r.notEvaluated.length };
+        fileCheck: r.fileCheck, teacherChanges: r.teacherChanges, replaced: r.teacherChanges.filter((x) => x.replaced).length, removedOld: r.teacherChanges.reduce((n, x) => n + (x.removed || 0), 0), notEvaluated: r.notEvaluated.slice(0, 50).map((s) => `${s.code} · ${s.subject}`), notEvaluatedCount: r.notEvaluated.length };
       if (preview) return { ...out, preview: true, newClasses: db.sections.filter((x) => !db0.sections.some((y) => y.id === x.id)).map((x) => `${x.code} · ${x.subject} (${x.studentIds.length} students)`).slice(0, 50) };
       // first password = their ID: the student ID / the teacher's username (they must change it at the first sign-in)
       const all = [...r.freshTeachers, ...r.fresh];

@@ -1,9 +1,9 @@
 // What each signed-in user is allowed to see (FR2, NFR5, NFR6).
 // The browser gets a copy of the data with the same shape as before, but with
 // everything the user may not see removed. The pages then work as they did.
-import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor, commentMinimum, formForTask, sectionStats, hasRule, participationFor } from '../src/lib/logic.js';
+import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
-import { targetType, sectionStatsByRole } from '../src/lib/logic.js';
+import { targetType } from '../src/lib/logic.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
@@ -86,18 +86,6 @@ export function viewFor(db, user) {
   for (const s of sections) who.add(s.facultyId);
   const users = all ? db.users.filter((u) => isHR || u.role !== 'ST' || who.has(u.id)) : db.users.filter((u) => who.has(u.id));
   const studentKeys = isHR ? new Set(db.users.filter((u) => u.role === 'ST').map((u) => u.id)) : null;
-  // FR12: a student sees how many of each of their classes answered (a number only, never who), while the period is open
-  const classProgress = {};
-  if (student) {
-    for (const t of tasks) {
-      const p = period.get(t.periodId), s = t.sectionId && db.sections.find((x) => x.id === t.sectionId);
-      if (t.group !== 'ST' || !s || p?.status !== 'open') continue;
-      for (const st of sectionStatsByRole(db, p.id, s.id)) {
-        const key = `${p.id}|${s.id}|${st.targetRole}`;
-        classProgress[key] = { answered: st.responded, size: st.required, needed: st.needed, targetRole: st.targetRole, rule: hasRule({ ...policyFor(db, p.id), ...(participationFor(db, p.id, s, st.targetRole) || {}) }) };
-      }
-    }
-  }
   const auto = ({ skip, ...rest }) => ({ ...rest, ...(isHR && skip && { skip: skip.filter((k) => !studentKeys.has(k.split('|')[0])) }) });
   // QA-13: a student only needs the tools (and their questions) of their own evaluations, not all of UB's tools
   let instruments = isHR ? db.instruments : db.instruments.filter((i) => !i.status); // drafts and scheduled versions are HR's until they are used
@@ -134,7 +122,6 @@ export function viewFor(db, user) {
     formulas: db.formulas || [],
     results: isHR ? db.results || [] : [], // results stored at closing (HR checks them against a fresh computation)
     tasks,
-    ...(student && { classProgress }),
     // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
     ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
     requests,

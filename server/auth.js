@@ -124,13 +124,15 @@ export async function handleAuthRoute(req, res, route) {
     }
 
     const user = username.includes('@') ? findUserByEmail(username) : findUserByUsername(username);
-    // Check a dummy hash when the user doesn't exist, so response time doesn't reveal valid usernames.
+    // The answer says whether the account exists (clearer for students and staff; usernames are IDs, not secrets).
+    // Both kinds of mistake still count as wrong tries, so the waits after 5 of them stay the same.
     const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
     if (!user || !ok) {
       for (const k of keys) recordFail(k);
       recordSpread(ip, username);
       const next = waitAfter(fails.get(keys[0]).count);
-      send(res, 401, { error: `Incorrect email/username or password.${next ? ` Wait ${next} second${next > 1 ? 's' : ''} before the next try.` : ''}`, wait: next });
+      const why = user ? 'Incorrect password.' : 'No account uses this email or username. Check it, or ask the HRMC office.';
+      send(res, 401, { error: `${why}${next ? ` Wait ${next} second${next > 1 ? 's' : ''} before the next try.` : ''}`, wait: next });
       return true;
     }
     if (!user.active) { send(res, 403, { error: 'This account is deactivated. Please contact the HRMC office.' }); return true; }
