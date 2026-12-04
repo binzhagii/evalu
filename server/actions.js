@@ -2,18 +2,12 @@
 // run(db, args, user) receives a COPY of the data; the API saves it only if run() succeeds.
 // FR numbers refer to Table 8 of the manuscript.
 import {
-<<<<<<< HEAD
-  GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, needsDept, uid, userById, periodById, targetType, defaultEvaluatorGroups, groupName,
+  GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, needsDept, uid, userById, periodById, targetType, targetTypesOf, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoleName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
   isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
-  evaluatorGroups, groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
+  groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
-=======
-  GROUPS, STAGES, ROLES, POSITIONS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, needsDept, uid, userById, periodById, targetType, targetTypesOf, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoleName,
-  instrumentFor, formForTask, formUsed, effectiveWeights, generateTasks, runThresholdCheck, participationAlerts, sendReminders,
-  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES,
-  currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, computeAll, storeResults, methodOf, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  runThresholdCheck, formUsed, computeAll, storeResults,
 } from '../src/lib/logic.js';
 import { HttpError } from './http.js';
 import { encryptText, decryptText, hashPassword, verifyPassword } from './secrets.js';
@@ -88,33 +82,23 @@ function accountFields(db, { name, username, email, role, accessRoleId, position
   u.email = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!isInstitutionalEmail(u.email)) fail(`Enter the person's official UB email (ending in @${INSTITUTION_DOMAIN}). Other email addresses are not accepted.`);
   if (db.users.some((x) => x.id !== editingId && x.email?.toLowerCase() === u.email)) fail('That email already belongs to another account.', 409);
-<<<<<<< HEAD
-  if (!Object.hasOwn(ROLES, role)) fail('Choose a role.');
-  if (!Object.hasOwn(POSITIONS[role], position)) fail('Choose a position for this role.');
-  u.role = role; u.position = position;
-  u.dept = needsDept(role) ? find(db.departments, dept, 'Department').id : null;
-  const home = u.dept && db.departments.find((d) => d.id === u.dept);
-  if (home?.active === false && db.users.find((x) => x.id === editingId)?.dept !== home.id) fail(`${home.name} is deactivated. Choose another department.`);
-  if (home?.kind === 'office' && role !== 'NTP') fail(`${home.name} is an office: only non-teaching personnel belong to it.`);
-  if (position === 'ci' && !isNursingDept(db.departments.find((d) => d.id === u.dept))) fail("The Clinical Instructor position is for the School of Nursing (UB's Nursing CI tools). For clinical instructors in Dentistry, Medical Technology or Physical Therapy, choose Faculty, then set their classes' type to the clinical type of their program under Class lists: they get UB's clinical tools and the 40/40/20 weights.");
-  if (role === 'TP' || role === 'NTP') {
-    const assigned = Array.isArray(evaluatorGroupIds) ? evaluatorGroupIds : defaultEvaluatorGroups(role, position);
-    const active = new Set((db.evaluatorGroups || []).filter((g) => g.active !== false).map((g) => g.id));
-    if (assigned.some((id) => !active.has(id))) fail('Choose only active evaluator groups.');
-=======
   const profile = accessRoleId && (db.accessRoles || []).find((r) => r.id === accessRoleId && (r.active !== false || previous?.accessRoleId === r.id));
   if (accessRoleId && !profile) fail('Choose an active access role.');
   const template = profile?.template || role;
   if (!Object.hasOwn(ROLES, template)) fail('Choose a role.');
   if (!Object.hasOwn(POSITIONS[template], position)) fail('Choose a position for this role.');
-  u.role = template; u.accessRoleId = profile?.id || (db.accessRoles || []).find((r) => r.template === template && r.builtIn)?.id || template; u.position = position;
+  u.role = template;
+  u.accessRoleId = profile?.id || (db.accessRoles || []).find((r) => r.template === template && r.builtIn)?.id || template;
+  u.position = position;
   u.dept = needsDept(template) ? find(db.departments, dept, 'Department').id : null;
-  if (position === 'ci' && !isNursingDept(db.departments.find((d) => d.id === u.dept))) fail('Clinical Instructors belong to the School of Nursing. Choose the School of Nursing as the department.');
+  const home = u.dept && db.departments.find((d) => d.id === u.dept);
+  if (home?.active === false && db.users.find((x) => x.id === editingId)?.dept !== home.id) fail(`${home.name} is deactivated. Choose another department.`);
+  if (home?.kind === 'office' && template !== 'NTP') fail(`${home.name} is an office: only non-teaching personnel belong to it.`);
+  if (position === 'ci' && !isNursingDept(db.departments.find((d) => d.id === u.dept))) fail("The Clinical Instructor position is for the School of Nursing (UB's Nursing CI tools). For clinical instructors in Dentistry, Medical Technology or Physical Therapy, choose Faculty, then set their classes' type to the clinical type of their program under Class lists: they get UB's clinical tools and the 40/40/20 weights.");
   if (template !== 'ST') {
     const assigned = Array.isArray(evaluatorGroupIds) ? evaluatorGroupIds : defaultEvaluatorGroups(template, position);
     const groups = new Map((db.evaluatorGroups || []).map((g) => [g.id, g]));
     if (assigned.some((id) => !groups.has(id) || (groups.get(id).active === false && !previous?.evaluatorGroupIds?.includes(id)))) fail('Choose only active evaluator groups.');
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     u.evaluatorGroupIds = [...new Set(assigned)];
   } else u.evaluatorGroupIds = [];
   if (template !== 'ST') {
@@ -169,7 +153,7 @@ function groupMembers(db, { positions, userIds }) {
 }
 /** A department can have its own formula only for the people it has. */
 function deptHasCategory(db, tt, d) {
-  if (!db.users.some((u) => u.active !== false && u.dept === d && targetType(db, u) === tt)) fail(`Nobody in ${deptName(db, d)} is rated as ${TARGET_TYPES[tt]}, so it can't have its own formula for them.`);
+  if (!db.users.some((u) => u.active !== false && u.dept === d && targetTypesOf(db, u).includes(tt))) fail(`Nobody in ${deptName(db, d)} is rated as ${evaluateeRoleName(db, tt)}, so it can't have its own formula for them.`);
 }
 /** A department students can belong to (not an office, not deactivated). */
 function schoolDept(db, id) {
@@ -238,8 +222,9 @@ const checkTool = (db, i) => {
 };
 /** Which evaluator groups can rate a category: every active group; students only rate people who teach classes. */
 function ratingPair(db, tt, group) {
-  if (!Object.hasOwn(TARGET_TYPES, tt)) fail('Choose who is evaluated.');
-  if (!(db.evaluatorGroups || []).some((g) => g.id === group && g.active !== false)) fail('Choose a valid evaluated role and evaluator group.');
+  if (!(db.evaluateeRoles || DEFAULT_EVALUATEE_ROLES).some((r) => r.id === tt && r.active !== false)) fail('Choose who is evaluated.');
+  const evaluatorGroup = (db.evaluatorGroups || []).find((g) => g.id === group && g.active !== false);
+  if (!evaluatorGroup || (evaluatorGroup.targetTypes?.length && !evaluatorGroup.targetTypes.includes(tt))) fail('Choose a valid evaluated role and evaluator group.');
   if (group === 'ST' && !['COLLEGE_FACULTY', 'BASICED_TEACHER', 'CI'].includes(tt)) fail('Students evaluate only the people who teach their classes.');
 }
 const usedCriteria = (db) => new Set(db.tasks.filter((t) => t.response).flatMap((t) => Object.keys(t.response.answers)));
@@ -439,15 +424,10 @@ export const actions = {
     run(db, { name, targetTypes, positions, userIds }) {
       db.evaluatorGroups ||= [];
       const label = text(name, 'Evaluator group name', 80);
-<<<<<<< HEAD
-      const targets = Array.isArray(targetTypes) ? [...new Set(targetTypes)] : [];
-      if (targets.some((tt) => !Object.hasOwn(TARGET_TYPES, tt))) fail('Choose valid evaluated categories.');
-=======
       if (!Array.isArray(targetTypes) || !targetTypes.length) fail('Choose at least one evaluated category for this group.');
       const targets = [...new Set(targetTypes)];
       const allowedTypes = new Set((db.evaluateeRoles || DEFAULT_EVALUATEE_ROLES).filter((r) => r.active !== false).map((r) => r.id));
       if (targets.some((tt) => !allowedTypes.has(tt))) fail('Choose valid evaluated categories.');
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
       const id = label.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30).replace(/_+$/g, '');
       if (!/^[A-Z][A-Z0-9_]{1,29}$/.test(id)) fail('The group name must produce an ID with at least two letters or numbers.');
       if (db.evaluatorGroups.some((g) => g.id === id || g.name.toLowerCase() === label.toLowerCase())) fail('An evaluator group with that ID or name already exists.', 409);
@@ -460,13 +440,14 @@ export const actions = {
       return { id, name: label, targetTypes: targets };
     },
   },
-<<<<<<< HEAD
   /** Rename a group; change who belongs to a group HR made (by position and/or chosen people). */
   updateEvaluatorGroup: {
     roles: HR,
-    run(db, { id, name, positions, userIds }) {
-      const g = find(db.evaluatorGroups || [], id, 'Evaluator group');
+    run(db, { id, groupId, name, positions, userIds, active }) {
+      const g = find(db.evaluatorGroups || [], id || groupId, 'Evaluator group');
+      if (active === true) return actions.restoreEvaluatorGroup.run(db, { id: g.id });
       if (g.active === false) fail('This group is archived. Restore it first.', 409);
+      if (active === false) { g.active = false; return { name: g.name, archived: true }; }
       const label = text(name, 'Evaluator group name', 80);
       if (db.evaluatorGroups.some((x) => x.id !== g.id && x.name.toLowerCase() === label.toLowerCase())) fail('Another evaluator group has that name.', 409);
       g.name = label;
@@ -485,8 +466,8 @@ export const actions = {
   /** A group no formula uses: deleted when it was never used, archived (kept for old results) when it was. */
   deleteEvaluatorGroup: {
     roles: HR,
-    run(db, { id }) {
-      const g = find(db.evaluatorGroups || [], id, 'Evaluator group');
+    run(db, { id, groupId }) {
+      const g = find(db.evaluatorGroups || [], id || groupId, 'Evaluator group');
       if (g.builtIn) fail("Built-in groups can't be deleted, because accounts and UB's printed sheets use them. Remove it from the formulas instead.", 409);
       const use = groupUse(db, g.id);
       if (use.list.length) fail(`${g.name} still counts in: ${use.list.join('; ')}. Remove it there first.`, 409);
@@ -526,12 +507,12 @@ export const actions = {
     roles: HR,
     run(db, { targetType: tt, dept, group, newGroup, tool = {}, weights = {} }, user) {
       db.formulas ||= []; db.evaluatorGroups ||= [];
-      if (!Object.hasOwn(TARGET_TYPES, tt)) fail('Choose who is evaluated.');
+      if (!(db.evaluateeRoles || DEFAULT_EVALUATEE_ROLES).some((r) => r.id === tt && r.active !== false)) fail('Choose who is evaluated.');
       const d = dept ? find(db.departments, dept, 'Department').id : null;
       const key = formulaKey(tt, d);
       const working = db.formulas.find((f) => f.key === key && ['draft', 'pending', 'rejected', 'approved', 'scheduled'].includes(f.status));
       if (d && !working) deptHasCategory(db, tt, d);
-      if (working && (working.meta.follow || !['draft', 'rejected'].includes(working.status))) fail(`${TARGET_TYPES[tt]} already has a formula on its way (${working.status === 'pending' ? 'waiting for the VP' : 'approved'}). Finish that one first.`, 409);
+      if (working && (working.meta.follow || !['draft', 'rejected'].includes(working.status))) fail(`${evaluateeRoleName(db, tt)} already has a formula on its way (${working.status === 'pending' ? 'waiting for the VP' : 'approved'}). Finish that one first.`, 409);
       const current = activeFormula(db, tt, d);
       const config = clone(working ? working.config : current ? current.config : defaultFormula(db.rules[tt] || {}, currentPolicy(db)));
 
@@ -554,7 +535,7 @@ export const actions = {
       let made = null;
       const has = db.instruments.find((i) => i.targetType === tt && i.group === gid && (i.status || (i.active !== false && i.items.length)));
       if (!has) {
-        const label = text(tool.name || `${TARGET_TYPES[tt]} by the ${groupName(db, gid)}`, 'Tool name', 120);
+        const label = text(tool.name || `${evaluateeRoleName(db, tt)} by the ${groupName(db, gid)}`, 'Tool name', 120);
         const from = tool.copyFrom ? instrument(db, tool.copyFrom) : null;
         made = { id: uid('i'), name: label.replace(UB_FORM_MARK, '').trim(), ...slot, version: nextVersion(db, slot), active: false, status: 'draft', categories: from ? clone(from.categories || {}) : {}, items: from ? clone(from.items) : [] };
         delete made.variant;
@@ -568,40 +549,9 @@ export const actions = {
         const total = config.components.reduce((a, c) => a + c.weight, 0);
         if (Math.abs(total - 100) > 1e-9) fail(`The percentages add up to ${+total.toFixed(2)}%; they must add up to 100%.`);
       }
-      config.name = `${TARGET_TYPES[tt]}${d ? ` – ${find(db.departments, d, 'Department').name}` : ''}`;
+      config.name = `${evaluateeRoleName(db, tt)}${d ? ` – ${find(db.departments, d, 'Department').name}` : ''}`;
       const r = actions.saveFormulaDraft.run(db, { id: working?.id, targetType: tt, dept: d, config }, user);
       return { ...r, group: gid, name: groupName(db, gid), toolId: made?.id || has.id, toolReady: !made && toolStatus(has) !== 'draft' };
-=======
-  updateEvaluatorGroup: {
-    roles: HR,
-    run(db, { groupId, name, active }) {
-      const group = find(db.evaluatorGroups || [], groupId, 'Evaluator role');
-      if (group.id === 'ST') fail('The student evaluator role is fixed.');
-      if (name != null) {
-        const label = text(name, 'Evaluator role name', 80);
-        if (db.evaluatorGroups.some((g) => g.id !== group.id && g.name.toLowerCase() === label.toLowerCase())) fail('An evaluator role with that name already exists.', 409);
-        group.name = label;
-      }
-      if (active != null) group.active = active === true;
-    },
-  },
-  deleteEvaluatorGroup: {
-    roles: HR,
-    run(db, { groupId }) {
-      const group = find(db.evaluatorGroups || [], groupId, 'Evaluator role');
-      if (group.id === 'ST') fail('The student evaluator role is fixed.');
-      const referenced = db.users.some((u) => u.evaluatorGroupIds?.includes(group.id))
-        || db.instruments.some((i) => i.group === group.id)
-        || db.tasks.some((t) => t.group === group.id)
-        || (db.formulas || []).some((f) => f.config.components?.some((c) => c.group === group.id))
-        || Object.values(db.rules).some((r) => Object.hasOwn(r, group.id))
-        || db.periods.some((p) => Object.values(p.rules || {}).some((r) => Object.hasOwn(r, group.id)));
-      if (referenced || group.builtIn) group.active = false;
-      else {
-        db.evaluatorGroups = db.evaluatorGroups.filter((g) => g.id !== group.id);
-        for (const rules of Object.values(db.rules)) delete rules[group.id];
-      }
-      return { archived: referenced };
     },
   },
   addEvaluateeRole: {
@@ -686,7 +636,6 @@ export const actions = {
       if (referenced) role.active = false;
       else db.accessRoles = db.accessRoles.filter((r) => r.id !== role.id);
       return { archived: referenced };
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     },
   },
   setUserActive: {
@@ -1189,30 +1138,18 @@ export const actions = {
       const ev = userById(db, evaluatorId), tg = userById(db, targetId);
       if (!ev || !tg) fail('Choose an evaluator and a person to evaluate.');
       if (ev.id === tg.id) fail('A person cannot evaluate themselves.');
-<<<<<<< HEAD
-      const tt = targetType(db, tg);
-      if (!tt) fail(`${tg.name} is not evaluated in this system.`);
-      const groups = groupsOf(db, ev);
-      if (groups.includes('ST')) fail('Students are assigned through their class sections.');
-      const counted = ratingGroups(db, p.id, tg);
-      const group = groups.find((g) => counted.includes(g)) || fail(`${ev.name} is not in an evaluator group for ${TARGET_TYPES[tt]}.`);
-      if (!instrumentFor(db, tt, group, tg.dept)) fail('No form exists for this pairing. Create it under Forms first.');
-      if (db.tasks.some((t) => t.periodId === p.id && t.evaluatorId === ev.id && t.targetId === tg.id && t.group === group && !t.sectionId)) fail('That assignment already exists.', 409);
-      if (p.auto?.skip) p.auto.skip = p.auto.skip.filter((k) => k !== taskKey({ evaluatorId: ev.id, targetId: tg.id, group, sectionId: null }));
-      db.tasks.push({ id: uid('t'), periodId: p.id, evaluatorId: ev.id, targetId: tg.id, group, sectionId: null, draft: null, response: null });
-=======
       const targetRoles = targetTypesOf(db, tg);
       if (!targetRoles.length) fail(`${tg.name} is not evaluated in this system.`);
       const tt = requestedType || (targetRoles.length === 1 ? targetRoles[0] : null);
       if (!tt || !targetRoles.includes(tt)) fail('Choose which of this person’s evaluatee roles this task is for.');
-      const groups = evaluatorGroups(ev);
+      const groups = groupsOf(db, ev);
       if (groups.includes('ST')) fail('Students are assigned through their class sections.');
-      const rule = p.rules?.[tt] || db.rules[tt] || {};
-      const group = groups.find((g) => g in rule) || fail(`${ev.name} is not in an evaluator group for ${evaluateeRoleName(db, tt)}.`);
+      const counted = ratingGroups(db, p.id, tg, tt);
+      const group = groups.find((g) => counted.includes(g)) || fail(`${ev.name} is not in an evaluator group for ${evaluateeRoleName(db, tt)}.`);
       if (!instrumentFor(db, tt, group, tg.dept)) fail('No form exists for this pairing. Create it under Forms first.');
       if (db.tasks.some((t) => t.periodId === p.id && t.evaluatorId === ev.id && t.targetId === tg.id && (t.targetType || targetType(db, tg)) === tt && t.group === group && !t.sectionId)) fail('That assignment already exists.', 409);
+      if (p.auto?.skip) p.auto.skip = p.auto.skip.filter((k) => k !== taskKey({ evaluatorId: ev.id, targetId: tg.id, targetType: tt, group, sectionId: null }) && k !== taskKey({ evaluatorId: ev.id, targetId: tg.id, group, sectionId: null }));
       db.tasks.push({ id: uid('t'), periodId: p.id, evaluatorId: ev.id, targetId: tg.id, targetType: tt, group, sectionId: null, draft: null, response: null });
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     },
   },
   removeTask: {
@@ -1474,11 +1411,7 @@ export const actions = {
     run(db, { targetType: tt, group, weight }) {
       if (!(tt in db.rules) || !(group in db.rules[tt])) fail('Unknown evaluated role or evaluator group.');
       const af = activeFormula(db, tt);
-<<<<<<< HEAD
-      if (af) fail(`${TARGET_TYPES[tt]} is computed with the formula "${af.config.name}" version ${af.version}. Change it under Scoring & calculation (a new version needs approval).`, 409);
-=======
       if (af) fail(`${evaluateeRoleName(db, tt)} is computed with the formula "${af.config.name}" version ${af.version}. Change it under Rating formula (a new version needs approval).`, 409);
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
       const w = weight === null || weight === '' ? null : number(weight, 'Weight', 0, 100);
       const from = db.rules[tt][group];
       db.rules[tt][group] = w;
@@ -1616,11 +1549,11 @@ export const actions = {
       // so results already collected are never computed differently without notice
       let applied = 0, kept = 0;
       for (const p of db.periods.filter((x) => x.status === 'open')) {
-<<<<<<< HEAD
-        const inCat = (t) => { const u = userById(db, t.targetId); const who = personIn(db, p.id, u); return who.type === f.targetType && (!f.dept || who.dept === f.dept); };
-=======
-        const inCat = (t) => { const u = userById(db, t.targetId); return (t.targetType || targetType(db, u)) === f.targetType && (!f.dept || u?.dept === f.dept); };
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+        const inCat = (t) => {
+          const u = userById(db, t.targetId);
+          const tt = t.targetType || targetType(db, u);
+          return tt === f.targetType && (!f.dept || personIn(db, p.id, u, tt).dept === f.dept);
+        };
         if (db.tasks.some((t) => t.periodId === p.id && t.response && inCat(t))) { kept++; continue; }
         if (!formulaEffectiveOn(f, p.startDate || now)) { kept++; continue; }
         p.formulas = { ...(p.formulas || {}), [f.key]: snap };
@@ -1743,6 +1676,12 @@ export const actions = {
         if (evaluatedNow(db, db.users.filter((u) => u.dept === d.id).map((u) => u.id))) fail('People in this department were already evaluated in an open period, so its type can\'t change until it is closed.', 409);
         if (!Object.hasOwn(DEPT_KINDS, kind)) fail('Choose the type of department.');
         if (kind === 'office' && (db.users.some((u) => u.dept === d.id && u.role !== 'NTP') || db.sections.some((s) => s.dept === d.id))) fail(`${d.name} has students, teachers or classes, so it can't be an office.`, 409);
+        const from = d.kind === 'basic' ? 'BASICED_TEACHER' : 'COLLEGE_FACULTY';
+        const to = kind === 'basic' ? 'BASICED_TEACHER' : 'COLLEGE_FACULTY';
+        for (const u of db.users) {
+          if (u.dept !== d.id || u.role !== 'TP' || u.position !== 'faculty' || !Array.isArray(u.evaluateeTypeIds)) continue;
+          if (u.evaluateeTypeIds.includes(from)) u.evaluateeTypeIds = [...new Set(u.evaluateeTypeIds.map((id) => id === from ? to : id))];
+        }
         d.kind = kind;
       }
     },
@@ -1816,7 +1755,6 @@ export const actions = {
 export function describeAction(name, args, db, result) {
   if (name === 'changePassword') return 'Changed own password';
   // before → after values, so every rule change can be traced
-<<<<<<< HEAD
   if (name === 'setPolicy' && result?.changed) return `policy version ${result.version}: ${result.changed.map((c) => `${c.field} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')} · reason: ${args.reason}${result.kept ? ' · open periods with answers keep their rules; it starts with the next period' : ''}`;
   if (name === 'importStaff') return result?.preview ? `checked a staff list (not saved): ${result.rows} rows, ${result.errorCount} error(s)` : `imported a staff list: ${result?.created} account(s), ${result?.errorCount} row(s) skipped`;
   if (name === 'setStudentDepts') return `department of ${result?.confirmed} student(s) confirmed, ${result?.moved} moved`;
@@ -1833,11 +1771,7 @@ export function describeAction(name, args, db, result) {
   if (name === 'addClassTeacher') return `class ${result?.code} ${result?.subject}: ${result?.to} added as a teacher, with ${result?.from} (${result?.students} students evaluate both)`;
   if (name === 'setFormScale') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${i?.version || 1} · ratings 1 to ${result?.max}`; }
   if (name === 'useForm') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${result?.version} · ${result?.scheduled ? 'starts with the next evaluation period' : 'in use'}`; }
-  if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${TARGET_TYPES[f.targetType]}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
-=======
-  if (name === 'setPolicy' && result?.changed) return `policy version ${result.version}: ${result.changed.map((c) => `${c.field} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')} · reason: ${args.reason}`;
   if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${evaluateeRoleName(db, f.targetType)}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   if (name === 'createPeriod' && result?.started?.length) return `name: ${args.name} · formula(s) started with this period: ${result.started.join(', ')}`;
   if (/Plan$/.test(name)) { const pl = (db.plans || []).find((x) => x.id === (args.id || result?.id)); const per = pl && periodById(db, pl.periodId); return pl ? [`development plan for ${userById(db, pl.targetId)?.name} (${per?.name})`, `status: ${pl.status}${pl.outcome ? ` (${pl.outcome})` : ''}`, name !== 'acknowledgePlan' && pl.areas.length && `areas: ${pl.areas.join(', ')}`, name !== 'acknowledgePlan' && `review by ${pl.reviewBy}`].filter(Boolean).join(' · ') : 'development plan'; }
   if (name === 'returnToHR') { const per = periodById(db, args.periodId); return `period: ${per?.name} · returned to HR · reason: ${args.reason}`; }

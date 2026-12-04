@@ -6,13 +6,8 @@
 import { useState } from 'react';
 import { useApp } from '../lib/store';
 import {
-<<<<<<< HEAD
-  computeTarget, deptName, groupName, interpretation, bandTable, policyFor, ruleWords, DEFAULT_POLICY, round2, targetsOf, personIn,
-  formOfTask, itemStats, itemCategory, responseScore, commentParts, toolMax, periodMax, convertScore,
-=======
-  computeTarget, deptName, groupName, interpretation, bandTable, policyFor, DEFAULT_POLICY, round2, targetsOf, targetTypesOf, evaluateeRoleName,
-  formOfTask, itemStats, itemCategory, responseScore, commentParts,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  computeTarget, deptName, groupName, interpretation, bandTable, policyFor, ruleWords, DEFAULT_POLICY, round2, targetsOf, targetTypesIn, personIn,
+  formOfTask, itemStats, itemCategory, responseScore, commentParts, toolMax, periodMax, convertScore, evaluateeRoleName,
 } from '../lib/logic';
 import { Select, PrintButton, Empty } from '../ui';
 
@@ -235,19 +230,12 @@ export function UbPrints({ periodId }) {
   const [kind, setKind] = useState('teach');
   const [who, setWho] = useState('');
   const [perPage, setPerPage] = useState('1');
-<<<<<<< HEAD
-  const people = targetsOf(db, periodId)
-    .filter((u) => { const who = personIn(db, periodId, u); return kindOf(who.type) === kind && (!dept || who.dept === dept); })
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const results = people.filter((u) => !who || u.id === who).map((u) => computeTarget(db, periodId, u.id))
-=======
-  const people = targetsOf(db).flatMap((u) => targetTypesOf(db, u)
-    .filter((type) => kindOf(type, u) === kind && (!dept || u.dept === dept))
+  const people = targetsOf(db, periodId).flatMap((u) => targetTypesIn(db, periodId, u)
+    .filter((type) => kindOf(type, u) === kind && (!dept || personIn(db, periodId, u, type).dept === dept))
     .map((type) => ({ user: u, type })))
     .sort((a, b) => a.user.name.localeCompare(b.user.name));
   const peopleKey = (x) => `${x.user.id}|${x.type}`;
   const results = people.filter((x) => !who || peopleKey(x) === who).map(({ user, type }) => computeTarget(db, periodId, user.id, { targetType: type }))
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     .filter((r) => Object.values(r.groups).some((g) => (what === 'comp' ? g.required : g.responded > 0)));
   const ctrl = (r) => people.findIndex((x) => x.user.id === r.targetId && x.type === r.type) + 1;
   const pages = what === 'comp' ? results.length : results.reduce((a, r) => a + (what !== 'verb' ? evalSheetsOf(db, periodId, r).length : 0) + (what !== 'eval' ? 1 : 0) + (what === 'all' ? 1 : 0), 0);

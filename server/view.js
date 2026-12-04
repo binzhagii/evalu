@@ -1,13 +1,9 @@
 // What each signed-in user is allowed to see (FR2, NFR5, NFR6).
 // The browser gets a copy of the data with the same shape as before, but with
 // everything the user may not see removed. The pages then work as they did.
-<<<<<<< HEAD
 import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor, commentMinimum, formForTask, sectionStats, hasRule, participationFor } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
-=======
-import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, policyFor, targetType } from '../src/lib/logic.js';
-import { decryptText } from './secrets.js';
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+import { targetType, sectionStatsByRole } from '../src/lib/logic.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
@@ -32,21 +28,16 @@ export function viewFor(db, user) {
   }
   const shown = (t, r) => {
     if (t.group !== 'ST') return r;
-<<<<<<< HEAD
-    const enough = (stAnswered.get(t.periodId + '|' + t.targetId) || 0) >= commentMinimum(period.get(t.periodId));
-    return { ...r, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
-=======
     const tt = t.targetType || targetType(db, people.get(t.targetId));
-    const enough = (stAnswered.get(`${t.periodId}|${t.targetId}|${tt}`) || 0) >= (policyFor(db, t.periodId).minAnonymity || 0);
+    const enough = (stAnswered.get(`${t.periodId}|${t.targetId}|${tt}`) || 0) >= commentMinimum(period.get(t.periodId));
     return { ...r, submittedAt: null, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   };
 
   // Nobody but the person who answered gets an answer with who gave it, HR included. Its number and its place in the
   // list would tell too (evaluations are made in the order of the class list), so both are replaced; and the time, so it
   // can't be matched with who was signed in.
   const tasks = [], others = [];
-  const show = (t, response) => others.push({ id: opaqueId(t.id), periodId: t.periodId, evaluatorId: null, targetId: t.targetId, group: t.group, sectionId: t.sectionId, draft: null, response: response && response !== COUNT_ONLY ? { ...response, submittedAt: null } : response });
+  const show = (t, response) => others.push({ id: opaqueId(t.id), periodId: t.periodId, evaluatorId: null, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, draft: null, response: response && response !== COUNT_ONLY ? { ...response, submittedAt: null } : response });
   for (const t of db.tasks) {
     const p = period.get(t.periodId);
     const target = people.get(t.targetId);
@@ -101,8 +92,10 @@ export function viewFor(db, user) {
     for (const t of tasks) {
       const p = period.get(t.periodId), s = t.sectionId && db.sections.find((x) => x.id === t.sectionId);
       if (t.group !== 'ST' || !s || p?.status !== 'open') continue;
-      const st = sectionStats(db, p.id, s.id);
-      classProgress[`${p.id}|${s.id}`] = { answered: st.responded, size: st.required, needed: st.needed, rule: hasRule({ ...policyFor(db, p.id), ...(participationFor(db, p.id, s) || {}) }) };
+      for (const st of sectionStatsByRole(db, p.id, s.id)) {
+        const key = `${p.id}|${s.id}|${st.targetRole}`;
+        classProgress[key] = { answered: st.responded, size: st.required, needed: st.needed, targetRole: st.targetRole, rule: hasRule({ ...policyFor(db, p.id), ...(participationFor(db, p.id, s, st.targetRole) || {}) }) };
+      }
     }
   }
   const auto = ({ skip, ...rest }) => ({ ...rest, ...(isHR && skip && { skip: skip.filter((k) => !studentKeys.has(k.split('|')[0])) }) });
@@ -121,25 +114,15 @@ export function viewFor(db, user) {
     version: db.version,
     departments: db.departments,
     // never the password hash; HR also gets the account details it manages
-<<<<<<< HEAD
     users: users.map((u) => (isHR
-      ? { id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluatorGroupIds: u.evaluatorGroupIds, active: u.active, mustChangePassword: u.mustChangePassword, hasTempPassword: !!u.tempPassword && u.mustChangePassword, ...(u.deptGuess && { deptGuess: true }) }
-      : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, active: u.active })),
+      ? { id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluatorGroupIds: u.evaluatorGroupIds, evaluateeTypeIds: u.evaluateeTypeIds, accessRoleId: u.accessRoleId, active: u.active, mustChangePassword: u.mustChangePassword, hasTempPassword: !!u.tempPassword && u.mustChangePassword, ...(u.deptGuess && { deptGuess: true }) }
+      : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluateeTypeIds: u.evaluateeTypeIds, active: u.active })),
     evaluatorGroups: db.evaluatorGroups || [],
+    evaluateeRoles: db.evaluateeRoles || [],
+    ...(isHR && { accessRoles: db.accessRoles || [] }),
     sections: sections.map((s) => (isHR ? s : { ...s, studentIds: [] })),
     criteria,
     instruments,
-=======
-    users: db.users.map((u) => (isHR
-      ? { id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluatorGroupIds: u.evaluatorGroupIds, evaluateeTypeIds: u.evaluateeTypeIds, accessRoleId: u.accessRoleId, active: u.active, mustChangePassword: u.mustChangePassword, hasTempPassword: !!u.tempPassword && u.mustChangePassword }
-      : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluateeTypeIds: u.evaluateeTypeIds, accessRoleId: u.accessRoleId, active: u.active })),
-    evaluatorGroups: db.evaluatorGroups || [],
-    evaluateeRoles: db.evaluateeRoles || [],
-    accessRoles: db.accessRoles || [],
-    sections: db.sections.map((s) => (isHR ? s : { ...s, studentIds: [] })),
-    criteria: db.criteria,
-    instruments: db.instruments,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     rules: db.rules,
     // who was where in a closed period: HR and the VPs get everyone, the others only the people whose results they receive
     periods: db.periods.map((p) => (p.auto ? { ...p, auto: auto(p.auto) } : p)).map((p) => {
@@ -153,7 +136,7 @@ export function viewFor(db, user) {
     tasks,
     ...(student && { classProgress }),
     // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
-    ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
+    ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
     requests,
     plans,
     pastResults,

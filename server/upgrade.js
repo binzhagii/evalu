@@ -1,12 +1,7 @@
 // Brings a database made by an earlier version of evalU up to date, without losing data.
 // Runs once at start-up (see seed.js). Safe to run many times: it only fills in what is missing.
-<<<<<<< HEAD
-import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, OLD_LOW_ITEM, fullPolicy, LEADER_RULES, DEFAULT_EVALUATOR_GROUPS, TARGET_TYPES, targetType, currentPolicy, termOf, workingTerm, storeResults, exemptPattern, exemptWords, saysExempt, isPastClass } from '../src/lib/logic.js';
-import { installUbForms } from '../src/lib/ubInstall.js';
-=======
-import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, DEFAULT_EVALUATOR_GROUPS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, targetType, userById, storeResults } from '../src/lib/logic.js';
+import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, OLD_LOW_ITEM, fullPolicy, LEADER_RULES, DEFAULT_EVALUATOR_GROUPS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, TARGET_TYPES, targetType, currentPolicy, termOf, workingTerm, storeResults, exemptPattern, exemptWords, saysExempt, isPastClass, userById } from '../src/lib/logic.js';
 import { installUbForms, UB_FORM_MARK } from '../src/lib/ubInstall.js';
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 

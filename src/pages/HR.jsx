@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
-<<<<<<< HEAD
   STAGES, STAGE_LABEL, taskStatus, userById, periodById, sectionStats, targetsOf, deptName, groupName,
   groupsOf, isExemptSection, isTeacher, pendingApprovals, periodCovers, CLASS_TYPES, approvalRuleText, plural, policyFor, currentPolicy, activeDepts, schoolDepts, hasRule, ruleWords, ruleMark, participationForecast,
   SEMESTERS, closesAt, exemptPattern, exemptWords, saysExempt, deadlinePassed, deptsToConfirm, inTerm, isPastClass, nextTermOf, notStarted, suggestClassType, termLabel, workingTerm, localDay, periodName, samePeriod, schoolYearNow,
-=======
-  STAGES, STAGE_LABEL, taskStatus, userById, sectionStats, sectionStatsByRole, targetsOf, targetTypesOf, evaluateeRoles, evaluateeRoleName, evaluatorGroups, deptName, groupName,
-  formUsed, itemCategory, effectiveWeights, isExemptSection, isTeacher, pendingApprovals, periodCovers, CLASS_TYPES, approvalRuleText, policyFor,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  sectionStatsByRole, targetTypesOf, evaluateeRoleName,
 } from '../lib/logic';
 
 /** Types of class HR can pick for a section. A Clinical Instructor (Nursing) works in the clinical area or the skills lab. */
@@ -181,14 +177,10 @@ export function Assignments() {
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');
   const [st, setSt] = useState('');
-<<<<<<< HEAD
-  const [add, setAdd] = useState({ evaluatorId: '', targetId: '' });
+  const [add, setAdd] = useState({ evaluatorId: '', targetId: '', targetType: '' });
   const [adding, setAdding] = useState(false);
   const tabs = [['summary', 'Summary'], ['all', 'All evaluations']];
   const [tab, setTab] = useTab(tabs, 'summary');
-=======
-  const [add, setAdd] = useState({ evaluatorId: '', targetId: '', targetType: '' });
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   const tasks = db.tasks.filter((t) => t.periodId === pid);
   const evaluators = db.users.filter((u) => u.role !== 'ST' && groupsOf(db, u).length);
   const summary = {};
@@ -197,7 +189,11 @@ export function Assignments() {
   // personnel by name; students are counted per class, so nobody sees which student answered
   const period = periodById(db, pid), late = period && deadlinePassed(period);
   const perClass = new Map();
-  for (const t of tasks) if (t.group === 'ST') { const x = perClass.get(t.sectionId) || { id: t.sectionId, group: 'ST', targetId: t.targetId, sectionId: t.sectionId, n: 0, done: 0 }; x.n++; if (t.response) x.done++; perClass.set(t.sectionId, x); }
+  for (const t of tasks) if (t.group === 'ST') {
+    const key = `${t.sectionId}|${t.targetId}|${t.targetType || ''}`;
+    const x = perClass.get(key) || { id: key, group: 'ST', targetId: t.targetId, targetType: t.targetType, sectionId: t.sectionId, n: 0, done: 0 };
+    x.n++; if (t.response) x.done++; perClass.set(key, x);
+  }
   const statusOf = (r) => (r.done >= r.n ? 'completed' : late ? 'overdue' : 'pending');
   const all = [...newestFirst((db.assignments || []).filter((t) => t.periodId === pid).map((t) => ({ ...t, n: 1, done: t.done ? 1 : 0 }))), ...perClass.values()]
     .map((r) => { const sec = db.sections.find((x) => x.id === r.sectionId); return { ...r, sec, status: statusOf(r), who: r.group === 'ST' ? `Students of ${sec?.code || 'a class'}` : userById(db, r.evaluatorId)?.name || '' }; });
@@ -208,12 +204,8 @@ export function Assignments() {
   const addOne = async () => {
     setMsg('');
     if (!add.evaluatorId || !add.targetId) return setMsg('Choose an evaluator and a person to evaluate.');
-<<<<<<< HEAD
-    if (await act('addAssignment', { periodId: pid, ...add })) { setMsg('Evaluation added.'); setAdd({ evaluatorId: '', targetId: '' }); setAdding(false); }
-=======
     if (!add.targetType) return setMsg('Choose the evaluatee role for this assignment.');
-    if (await act('addAssignment', { periodId: pid, ...add })) setMsg('Assignment added.');
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+    if (await act('addAssignment', { periodId: pid, ...add })) { setMsg('Evaluation added.'); setAdd({ evaluatorId: '', targetId: '', targetType: '' }); setAdding(false); }
   };
   const addTarget = userById(db, add.targetId);
 
@@ -224,7 +216,12 @@ export function Assignments() {
         {msg && <div className="note warn">{msg}</div>}
         <div className="row">
           <label>Who evaluates<br /><Select value={add.evaluatorId} onChange={(v) => setAdd({ ...add, evaluatorId: v })}><option value="">Choose the evaluator…</option>{evaluators.map((u) => <option key={u.id} value={u.id}>{u.name} ({groupsOf(db, u).map((g) => groupName(db, g)).join(' / ')})</option>)}</Select></label>
-          <label>Whom they evaluate<br /><Select value={add.targetId} onChange={(v) => setAdd({ ...add, targetId: v })}><option value="">Choose the person…</option>{targetsOf(db).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></label>
+          <label>Whom they evaluate<br /><Select value={add.targetId} onChange={(v) => {
+            const target = userById(db, v);
+            const types = targetTypesOf(db, target);
+            setAdd({ ...add, targetId: v, targetType: types.length === 1 ? types[0] : '' });
+          }}><option value="">Choose the person…</option>{targetsOf(db).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></label>
+          {addTarget && targetTypesOf(db, addTarget).length > 1 && <label>Evaluatee role<br /><Select value={add.targetType} onChange={(v) => setAdd({ ...add, targetType: v })}><option value="">Choose the role…</option>{targetTypesOf(db, addTarget).map((id) => <option key={id} value={id}>{evaluateeRoleName(db, id)}</option>)}</Select></label>}
         </div>
         <div className="row"><button onClick={addOne}>Add</button><button className="ghost" onClick={() => setAdding(false)}>Cancel</button></div>
       </Screen>
@@ -245,29 +242,9 @@ export function Assignments() {
           <thead><tr><th>Evaluator group</th><th>Pending</th><th>Completed</th><th>Overdue</th></tr></thead>
           <tbody>{Object.entries(summary).map(([g, x]) => <tr key={g}><td>{groupName(db, g)}</td><td>{x.pending}</td><td>{x.completed}</td><td>{x.overdue}</td></tr>)}</tbody>
         </table>
-<<<<<<< HEAD
       </Card>}
       {tab === 'all' && <Card title={`Who evaluates whom (${listed.length})`} actions={<button onClick={() => { setMsg(''); setAdding(true); }}>+ Add an evaluation</button>}>
         <p className="muted">Personnel are listed by name. <b>Students are counted per class</b>: to keep their answers anonymous, nobody sees which student answered.</p>
-=======
-      </Card>
-      <details className="card advanced-panel">
-        <summary><b>Manage individual evaluations</b> <span className="muted">· For fixing a one-off assignment or finding a specific task.</span></summary>
-        <div className="advanced-content">
-        <Card title="Add an evaluator assignment">
-          <div className="row">
-            <Select value={add.evaluatorId} onChange={(v) => setAdd({ ...add, evaluatorId: v })}><option value="">Evaluator…</option>{evaluators.map((u) => <option key={u.id} value={u.id}>{u.name} ({evaluatorGroups(u).map((g) => groupName(db, g)).join(' / ')})</option>)}</Select>
-            <Select value={add.targetId} onChange={(v) => {
-              const next = userById(db, v);
-              const types = targetTypesOf(db, next);
-              setAdd({ ...add, targetId: v, targetType: types.length === 1 ? types[0] : '' });
-            }}><option value="">Evaluates…</option>{targetsOf(db).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>
-            {addTarget && targetTypesOf(db, addTarget).length > 1 && <Select value={add.targetType} onChange={(v) => setAdd({ ...add, targetType: v })}><option value="">Evaluatee role…</option>{targetTypesOf(db, addTarget).map((id) => <option key={id} value={id}>{evaluateeRoleName(db, id)}</option>)}</Select>}
-            <button onClick={addOne}>Add</button>
-          </div>
-        </Card>
-        <Card title={`All individual evaluations (${listed.length})`}>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
         <div className="row">
           <Select value={grp} onChange={setGrp}><option value="">All evaluator groups</option>{Object.keys(summary).map((g) => <option key={g} value={g}>{groupName(db, g)}</option>)}</Select>
           <Select value={st} onChange={setSt}><option value="">Any status</option><option value="pending">Pending</option><option value="completed">Completed</option><option value="overdue">Overdue</option></Select>
@@ -277,20 +254,12 @@ export function Assignments() {
         <table>
           <thead><tr><th>Evaluator</th><th>As</th><th>Evaluates</th><th>Class</th><th>Status</th><th /></tr></thead>
           <tbody>
-<<<<<<< HEAD
             {rows.map((r) => (
               <tr key={r.id}>
-                <td>{r.who}</td><td>{groupName(db, r.group)}</td><td>{userById(db, r.targetId)?.name}</td>
+                <td>{r.who}</td><td>{groupName(db, r.group)}</td><td>{userById(db, r.targetId)?.name}<div className="muted small">{evaluateeRoleName(db, r.targetType || targetTypesOf(db, userById(db, r.targetId))[0])}</div></td>
                 <td>{r.sec ? <>{r.sec.code} <span className="muted small">{r.sec.subject}</span></> : '—'}</td>
                 <td>{r.group === 'ST' ? <span>{r.done} of {r.n} answered {r.status !== 'pending' && <StatusBadge s={r.status} />}</span> : <StatusBadge s={r.status} />}</td>
                 <td>{r.group !== 'ST' && !r.done && <button className="ghost" onClick={async () => (await ask('Remove this task?', `${r.who} will no longer evaluate ${userById(db, r.targetId)?.name} in this period.`, { ok: 'Remove task', danger: true })) && act('removeTask', { taskId: r.id })}>Remove</button>}</td>
-=======
-            {rows.map((t) => (
-              <tr key={t.id}>
-                <td>{userById(db, t.evaluatorId).name}</td><td>{groupName(db, t.group)}</td><td>{userById(db, t.targetId).name}<div className="muted small">{evaluateeRoleName(db, t.targetType || targetTypesOf(db, userById(db, t.targetId))[0])}</div></td>
-                <td>{db.sections.find((x) => x.id === t.sectionId)?.code || '—'}</td><td><StatusBadge s={taskStatus(db, t)} /></td>
-                <td>{!t.response && <button className="ghost" onClick={async () => (await ask('Remove this task?', `${userById(db, t.evaluatorId).name} will no longer evaluate ${userById(db, t.targetId).name} in this period.`, { ok: 'Remove task', danger: true })) && act('removeTask', { taskId: t.id })}>Remove</button>}</td>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
               </tr>
             ))}
           </tbody>
@@ -557,7 +526,6 @@ export function Classes() {
 /** Another teacher for a class, e.g. a substitute while the teacher is on leave: the students evaluate both. */
 function AddTeacher({ s, others, faculty, onDone }) {
   const { db, act } = useApp();
-<<<<<<< HEAD
   const [who, setWho] = useState('');
   const teaching = new Set([s.facultyId, ...db.sections.filter((x) => x.code.toLowerCase() === s.code.toLowerCase() && x.subject.toLowerCase() === s.subject.toLowerCase() && (x.term || null) === (s.term || null) && !x.replaced).map((x) => x.facultyId)]);
   const choices = faculty.filter((u) => !teaching.has(u.id));
@@ -577,168 +545,7 @@ function AddTeacher({ s, others, faculty, onDone }) {
       <div className="row"><button disabled={!who} onClick={add}>Add teacher</button><button className="ghost" onClick={() => onDone(null)}>Cancel</button></div>
       <p className="muted small">The class list stays the same for both. If you import this class list again later and it lists only one teacher, evalU asks about the other one: choose "Both teach it" to keep both.</p>
     </Screen>
-=======
-  const [newCrit, setNewCrit] = useState('');
-  const [showOld, setShowOld] = useState(false);
-  const [ttF, setTtF] = useState('');
-  const forms = newestFirst(db.instruments.filter((i) => (showOld || i.active !== false) && (!ttF || i.targetType === ttF)));
-  // start on the form most people answer: college faculty evaluated by students
-  const [sel, setSel] = useState(() => (db.instruments.find((i) => i.active !== false && i.targetType === 'COLLEGE_FACULTY' && i.group === 'ST' && !i.dept && !i.variant) || forms[forms.length - 1])?.id);
-  // every category name used on any form, so HR can pick one instead of typing it
-  // (only forms in use: old and sample forms that were replaced don't add their categories)
-  const allCats = [...new Set(db.instruments.filter((i) => i.active !== false || i.id === sel).flatMap((i) => [...i.items.map((it) => it.category), ...Object.keys(i.categories || {})]).filter(Boolean))].sort();
-  const crit = usePages(newestFirst(db.criteria));
-  const [nf, setNf] = useState({ targetType: 'COLLEGE_FACULTY', group: 'ST', dept: '', variant: '' });
-  const [msg, setMsg] = useState('');
-  const ins = db.instruments.find((i) => i.id === sel);
-  const used = new Set(ins?.items.map((i) => i.criterionId));
-  const groupsFor = (tt) => Object.keys(db.rules[tt] || {});
-  const answered = new Set(db.tasks.filter((t) => t.response).flatMap((t) => Object.keys(t.response.answers)));
-  const locked = ins && (ins.active === false || formUsed(db, ins));
-  const cats = ins ? [...new Set(ins.items.map(itemCategory))] : [];
-  const eff = ins ? effectiveWeights(ins) : {};
-  const effTotal = Object.values(eff).reduce((a, w) => a + w, 0);
-  // categories start closed so the page stays short; open one to work on its questions
-  const [open, setOpen] = useState([]);
-  const [find, setFind] = useState('');
-  const q = find.trim().toLowerCase();
-  const toggle = (c) => setOpen(open.includes(c) ? open.filter((x) => x !== c) : [...open, c]);
-  const critText = (id) => db.criteria.find((c) => c.id === id)?.text || '';
-  const catTotal = cats.reduce((a, c) => a + (Number(ins?.categories?.[c]) || 0), 0);
-  useEffect(() => { setOpen([]); setFind(''); }, [sel]);
-  // plain-language names: "Rated by the Dean — laboratory classes", grouped under who is evaluated
-  const isUb = (i) => i.name.includes('(UB tool)');
-  const whenUsed = (i) => [
-    i.variant ? WHEN[i.variant] : i.targetType === 'CI' ? 'clinical area (hospital, community clinic)' : i.group === 'ST' && i.targetType === 'COLLEGE_FACULTY' && !i.dept ? 'lecture classes' : '',
-    i.dept ? `only ${deptName(db, i.dept).replace(/\s*\([A-Z]+\)$/, '')}` : '',
-  ].filter(Boolean).join(', ');
-  const label = (i) => `Rated by ${i.group === 'ST' ? 'the students' : `the ${groupName(db, i.group)}`}${whenUsed(i) ? ` — ${whenUsed(i)}` : ''}${!isUb(i) ? (i.items.length ? ' (custom form)' : ' (custom form, no questions yet)') : ''}${i.active === false ? ` (old version ${i.version || 1})` : ''}`;
-  const groupOrder = (db.evaluatorGroups || []).map((g) => g.id);
-  const byType = evaluateeRoles(db).map(({ id: tt }) => [tt, forms.filter((i) => i.targetType === tt)
-    .sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || (a.dept ? 99 : VORDER.indexOf(a.variant || '')) - (b.dept ? 99 : VORDER.indexOf(b.variant || '')) || (b.version || 1) - (a.version || 1))]).filter(([, l]) => l.length);
 
-  return (
-    <>
-      <div className="note"><b>UB’s standard questions are already set up.</b> You can review them here. Only change a form when HRMC has approved a change; submitted evaluations keep the version they used.</div>
-      {msg && <div className="note">{msg}</div>}
-      <Card title="Evaluation forms" actions={<label className="inline muted"><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show old versions</label>}>
-        <div className="row">
-          <label className="inline"><span className="muted">Who is evaluated</span>
-            <Select value={ttF} onChange={(v) => { setTtF(v); const first = newestFirst(db.instruments.filter((i) => (showOld || i.active !== false) && (!v || i.targetType === v))).at(-1); if (first) setSel(first.id); }} aria-label="Who is evaluated"><option value="">Everyone</option>{evaluateeRoles(db).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</Select>
-          </label>
-          <label className="inline wide"><span className="muted">Form</span>
-            <Select value={sel} onChange={setSel} className="wide" aria-label="Form">
-              {byType.map(([tt, list]) => <optgroup key={tt} label={evaluateeRoleName(db, tt)}>{list.map((i) => <option key={i.id} value={i.id}>{label(i)}</option>)}</optgroup>)}
-            </Select>
-          </label>
-          {ins && ins.active !== false && <button className="ghost" onClick={async () => { const r = await act('reviseForm', { instrumentId: ins.id }); if (r) { setSel(r.id); setMsg(`Version ${r.version} created. Edit it below; evaluations already submitted keep the old version.`); } }}>Create new version</button>}
-        </div>
-        {ins && (
-          <>
-            <div className="form-about">
-              <span><b>{evaluateeRoleName(db, ins.targetType)}</b>, rated by <b>{ins.group === 'ST' ? 'the students' : `the ${groupName(db, ins.group)}`}</b></span>
-              <span>Used for: {whenUsed(ins) || 'everyone of this kind'}</span>
-              <span>{isUb(ins) ? <>UB tool: {ins.name.replace(' (UB tool)', '')}</> : <>Custom form made in evalU (not one of UB's tools){!ins.items.length && <> · <b>no questions yet</b></>}</>}</span>
-              <span>{(ins.version || 1) === 1 ? 'Original version' : `Version ${ins.version} (changed ${ins.version - 1} time${ins.version > 2 ? 's' : ''})`}{ins.active === false ? ' · old, kept for past results' : ' · in use'}</span>
-            </div>
-            {locked
-              ? <div className="note warn">{ins.active === false ? 'This is an old version, kept with the results that used it. It can\'t be changed.' : 'This form already has submitted evaluations, so it is locked to keep past results unchanged. Click "Create new version" to make changes.'}</div>
-              : <p className="muted">Dropdown choices save as soon as you pick them; item weights save when you leave the box. Evaluations already submitted keep the weights they were submitted with.</p>}
-            <div className="row">
-              <input placeholder="Find a question on this form…" value={find} onChange={(e) => setFind(e.target.value)} className="wide" />
-              <button className="ghost" onClick={() => setOpen(open.length === cats.length ? [] : cats)}>{open.length === cats.length ? 'Hide all questions' : 'Show all questions'}</button>
-            </div>
-            <table className="form-cats">
-              <thead><tr><th>Category</th><th>Weight</th><th>Questions</th><th /></tr></thead>
-              <tbody>
-                {cats.map((c) => {
-                  const items = ins.items.filter((it) => itemCategory(it) === c);
-                  const shown = q ? items.filter((it) => critText(it.criterionId).toLowerCase().includes(q)) : items;
-                  const isOpen = q ? shown.length > 0 : open.includes(c);
-                  if (q && !shown.length) return null;
-                  return [
-                    <tr key={c} className={`cat-head ${isOpen ? 'on' : ''}`}>
-                      <td><button className="link" onClick={() => toggle(c)}>{isOpen ? '▾' : '▸'} {c}</button></td>
-                      <td>{locked ? <b>{ins.categories?.[c] != null ? `${ins.categories[c]}%` : '—'}</b> : <PercentPicker value={ins.categories?.[c]} onSave={(weight) => act('setFormCategoryWeight', { instrumentId: ins.id, category: c, weight })} />}</td>
-                      <td>{q ? `${shown.length} of ${items.length}` : items.length}</td>
-                      <td><button className="ghost" onClick={() => toggle(c)}>{isOpen ? 'Hide' : 'Show questions'}</button></td>
-                    </tr>,
-                    isOpen && (
-                      <tr key={`${c}-q`} className="cat-body"><td colSpan={4}>
-                        <ol className="form-qs">
-                          {shown.map((it) => {
-                            const cr = db.criteria.find((x) => x.id === it.criterionId);
-                            return (
-                              <li key={it.criterionId}>
-                                <div className="form-q-text">{cr?.text}
-                                  {cr?.levels && <div className="muted small">{cr.levels.map((l, k) => `${k + 1} = ${l}`).join(' · ')}</div>}
-                                  <span className="muted small"> · counts {effTotal ? pct(eff[it.criterionId] / effTotal) : '—'} of the score</span>
-                                </div>
-                                {!locked && (
-                                  <div className="form-q-tools">
-                                    <label className="inline small muted">Move to <CategoryPicker value={it.category} options={allCats} onSave={(category) => act('setFormItemCategory', { instrumentId: ins.id, criterionId: it.criterionId, category })} /></label>
-                                    <label className="inline small muted">Weight <SaveInput type="number" min="0" step="0.5" className="tiny" value={it.weight} onSave={(weight) => act('setFormItemWeight', { instrumentId: ins.id, criterionId: it.criterionId, weight })} /></label>
-                                    <button className="ghost" onClick={async () => (await ask('Remove this question from the form?', `"${cr?.text || ''}"`, { ok: 'Remove question', danger: true })) && act('removeFormItem', { instrumentId: ins.id, criterionId: it.criterionId })}>Remove</button>
-                                  </div>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ol>
-                        {!locked && !q && (
-                          <Select value="" onChange={(v) => v && act('addFormItem', { instrumentId: ins.id, criterionId: v, category: c === 'General' ? '' : c })}>
-                            <option value="">+ Add a question to "{c}"…</option>
-                            {db.criteria.filter((x) => !used.has(x.id)).map((x) => <option key={x.id} value={x.id}>{x.text}</option>)}
-                          </Select>
-                        )}
-                      </td></tr>
-                    ),
-                  ];
-                })}
-                <tr className="cat-total"><td>Total</td><td>{cats.some((c) => ins.categories?.[c] != null) ? <b>{catTotal}%</b> : <span className="muted">no category weights</span>} {catTotal !== 100 && cats.some((c) => ins.categories?.[c] != null) && <Badge kind="overdue">should be 100%</Badge>}</td><td>{ins.items.length}</td><td /></tr>
-              </tbody>
-            </table>
-            {q && !cats.some((c) => ins.items.some((it) => itemCategory(it) === c && critText(it.criterionId).toLowerCase().includes(q))) && <p className="muted">No question on this form matches "{find}".</p>}
-            <p className="muted small">Each category counts its weight of the score, shared equally by its questions (unless you change a question's weight). Click a category to see, move or remove its questions.</p>
-            {!locked && (
-              <Select value="" onChange={(v) => v && act('addFormItem', { instrumentId: ins.id, criterionId: v })}>
-                <option value="">+ Add a question (no category)…</option>
-                {db.criteria.filter((c) => !used.has(c.id)).map((c) => <option key={c.id} value={c.id}>{c.text}</option>)}
-              </Select>
-            )}
-          </>
-        )}
-      </Card>
-      <details className="card add-form">
-        <summary><b>+ Add a custom form</b> <span className="muted">(only if UB adds a new evaluation tool; the UB forms above are already set up)</span></summary>
-        <div className="row">
-          <Select value={nf.targetType} onChange={(v) => setNf({ ...nf, targetType: v, group: groupsFor(v)[0] })}>{evaluateeRoles(db).filter((r) => r.active !== false).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</Select>
-          <Select value={nf.group} onChange={(v) => setNf({ ...nf, group: v })}>{groupsFor(nf.targetType).map((g) => <option key={g} value={g}>{groupName(db, g)}</option>)}</Select>
-          <Select value={nf.dept} onChange={(v) => setNf({ ...nf, dept: v })}><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>Only {d.name}</option>)}</Select>
-          <Select value={nf.variant} onChange={(v) => setNf({ ...nf, variant: v })}>{Object.entries(CLASS_TYPES).map(([k, l]) => <option key={k} value={k}>{k ? `Only for: ${l}` : 'Any type of class'}</option>)}</Select>
-          <button onClick={async () => { const r = await act('createForm', nf); if (r) setSel(r.id); }}>Create empty form</button>
-        </div>
-        <p className="muted">A department-specific form (e.g. for Nursing) is used for that department instead of the general one. A form for a type of class (e.g. laboratory) is used for the classes set to that type under Class lists.</p>
-      </details>
-      <details className="card advanced-panel">
-        <summary><b>Manage the question bank</b> <span className="muted">· Advanced. Questions already used in submitted evaluations are protected.</span></summary>
-        <div className="advanced-content">
-        <p className="muted">The criteria come from UB's evaluation tools. Criteria already answered in submitted evaluations can't be reworded or deleted, so past reports stay exactly as they were.</p>
-        <div className="row"><input className="wide" placeholder="New criterion" value={newCrit} onChange={(e) => setNewCrit(e.target.value)} />
-          <button onClick={async () => { if (newCrit.trim() && await act('addCriterion', { text: newCrit })) setNewCrit(''); }}>Add criterion</button></div>
-        <table><tbody>
-          {crit.rows.map((c) => (
-            <tr key={c.id}>
-              <td>{answered.has(c.id) ? <span>{c.text} <Badge kind="muted">used</Badge></span> : <SaveInput className="wide" value={c.text} onSave={(text) => act('renameCriterion', { criterionId: c.id, text })} />}</td>
-              <td><button className="ghost" disabled={answered.has(c.id) || db.instruments.some((i) => i.items.some((it) => it.criterionId === c.id))} title="Remove from forms first" onClick={async () => (await ask('Delete this question from the criteria bank?', `"${c.text}"`, { ok: 'Delete question', danger: true })) && act('deleteCriterion', { criterionId: c.id })}>Delete</button></td>
-            </tr>
-          ))}
-        </tbody></table>
-        {crit.bar}
-        </div>
-      </details>
-    </>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   );
 }
 
@@ -814,12 +621,8 @@ function ClassProgress({ title, period: p, secs }) {
     if (dept && s.dept !== dept) return false;
     if (!only) return true;
     if (isExemptSection(s)) return false;
-<<<<<<< HEAD
-    if (only === 'risk') return participationForecast(db, p.id, s.id)?.status === 'at-risk';
-    const st = sectionStats(db, p.id, s.id);
-=======
     const st = s.stats;
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+    if (only === 'risk') return participationForecast(db, p.id, s.id, Date.now(), st.targetRole)?.status === 'at-risk';
     return only === 'low' ? st.required && st.belowHalf : st.required && !st.belowHalf;
   }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }) || a.subject.localeCompare(b.subject)); // a class's teachers (e.g. a substitute) side by side
   const depts = db.departments.filter((d) => secs.some((s) => s.dept === d.id));
@@ -831,23 +634,16 @@ function ClassProgress({ title, period: p, secs }) {
                 {depts.length > 1 && <Select value={dept} onChange={setDept}><option value="">All departments</option>{depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}
               </div>
               <table>
-<<<<<<< HEAD
-                <thead><tr><th>Class</th><th>Faculty</th><th>Responded</th><th>Rate</th><th>Standing</th><th>Forecast by {new Date(p.deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</th></tr></thead>
+                <thead><tr><th>Class</th><th>Faculty</th><th>Evaluatee role</th><th>Responded</th><th>Rate</th><th>Standing</th><th>Forecast by {new Date(p.deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</th></tr></thead>
                 <tbody>{rows.map((s) => {
-                  if (isExemptSection(s)) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td colSpan={2} className="muted">—</td><td><Badge kind="muted">not evaluated</Badge></td><td /></tr>;
-                  const st = sectionStats(db, p.id, s.id);
-                  if (s.replaced) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{st.responded} of {st.required}</td><td>{pct(st.rate)}</td><td><Badge kind="muted">replaced by {s.replaced.by}</Badge></td><td /></tr>;
-                  return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td><div className="meter-row"><Meter value={st.rate} mark={ruleMark(policyFor(db, p.id))} tone={st.valid ? 'good' : 'bad'} /><span>{st.responded}/{st.required} <span className="muted">needs {st.needed}</span></span></div></td><td>{pct(st.rate)}</td>
-                    <td>{!st.required ? <span className="muted">no tasks yet</span> : st.belowHalf ? <Badge kind="overdue">{hasRule(policyFor(db, p.id)) ? 'not enough answers – would be left out' : `needs ${st.needed - st.responded} more to have a score`}</Badge> : <Badge kind="completed">enough responses</Badge>}</td>
-                    <td><ForecastBadge fc={participationForecast(db, p.id, s.id)} deadline={p.deadline} /></td></tr>;
-=======
-                <thead><tr><th>Class</th><th>Faculty</th><th>Evaluatee role</th><th>Responded</th><th>Rate</th><th>Standing</th></tr></thead>
-                <tbody>{rows.map((s) => {
-                  if (isExemptSection(s)) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>—</td><td colSpan={2} className="muted">—</td><td><Badge kind="muted">not evaluated (practicum/internship/field trip)</Badge></td></tr>;
+                  if (isExemptSection(s)) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>—</td><td colSpan={2} className="muted">—</td><td><Badge kind="muted">not evaluated</Badge></td><td /></tr>;
                   const st = s.stats;
-                  return <tr key={`${s.id}|${st.targetRole || ''}`}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{evaluateeRoleName(db, st.targetRole)}</td><td><div className="meter-row"><Meter value={st.rate} mark={0.5} /><span>{st.responded}/{st.required} <span className="muted">needs {st.needed}</span></span></div></td><td>{pct(st.rate)}</td>
-                    <td>{!st.required ? <span className="muted">no tasks yet</span> : st.belowHalf ? <Badge kind="overdue">below half + 1 – would be excluded</Badge> : <Badge kind="completed">enough responses</Badge>}</td></tr>;
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+                  const role = st.targetRole ? evaluateeRoleName(db, st.targetRole) : '—';
+                  const fc = st.targetRole ? participationForecast(db, p.id, s.id, Date.now(), st.targetRole) : participationForecast(db, p.id, s.id);
+                  if (s.replaced) return <tr key={`${s.id}|${st.targetRole || ''}`}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{role}</td><td>{st.responded} of {st.required}</td><td>{pct(st.rate)}</td><td><Badge kind="muted">replaced by {s.replaced.by}</Badge></td><td /></tr>;
+                  return <tr key={`${s.id}|${st.targetRole || ''}`}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{role}</td><td><div className="meter-row"><Meter value={st.rate} mark={st.required ? st.needed / st.required : 0} tone={st.valid ? 'good' : 'bad'} /><span>{st.responded}/{st.required} <span className="muted">needs {st.needed}</span></span></div></td><td>{pct(st.rate)}</td>
+                    <td>{!st.required ? <span className="muted">no tasks yet</span> : st.belowHalf ? <Badge kind="overdue">{hasRule(policyFor(db, p.id)) ? 'not enough answers – would be left out' : `needs ${st.needed - st.responded} more to have a score`}</Badge> : <Badge kind="completed">enough responses</Badge>}</td>
+                    <td><ForecastBadge fc={fc} deadline={p.deadline} /></td></tr>;
                 })}</tbody>
               </table>
               {shown.length === 0 && <Empty icon="list" title="No classes match" />}

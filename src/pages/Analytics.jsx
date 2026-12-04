@@ -4,13 +4,8 @@ import { useMemo, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, BarChart, Bar, Legend } from 'recharts';
 import { useApp } from '../lib/store';
 import {
-<<<<<<< HEAD
-  computeAll, canSeeAll, hasFinal, itemStats, sectionStats, targetsOf, targetsInDept, countedSections, personIn, policyFor, ruleWords, TARGET_TYPES, deptName, groupName,
-  formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText,
-=======
-  computeAll, canSeeAll, hasFinal, itemStats, sectionStatsByRole, targetsOf, policyFor, evaluateeRoleName, deptName, groupName, targetType, userById,
-  formOfTask, itemCategory, interpretation, commentParts,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  computeAll, canSeeAll, hasFinal, itemStats, sectionStatsByRole, targetsOf, targetsInDept, countedSections, personIn, policyFor, ruleWords, deptName, groupName,
+  formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText, evaluateeRoleName, targetType, userById,
 } from '../lib/logic';
 import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct } from '../ui';
 import { summarizeTopics } from '../lib/comments';
@@ -32,16 +27,10 @@ function Source({ children }) {
 
 /** The evaluations that count for a period (students only from classes that counted). */
 function countedTasks(db, periodId, dept) {
-<<<<<<< HEAD
   const people = new Set((dept === 'ALL' ? targetsOf(db, periodId) : targetsInDept(db, periodId, dept)).map((u) => u.id));
-  const valid = countedSections(db, periodId);
-  return db.tasks.filter((t) => t.periodId === periodId && t.response && !t.response.redacted && people.has(t.targetId) && (t.group !== 'ST' || valid.has(t.sectionId)));
-=======
-  const people = new Set(targetsOf(db).filter((u) => dept === 'ALL' || u.dept === dept).map((u) => u.id));
   const valid = new Set(db.sections.flatMap((s) => sectionStatsByRole(db, periodId, s.id).filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
   return db.tasks.filter((t) => t.periodId === periodId && t.response && !t.response.redacted && people.has(t.targetId)
     && (t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`)));
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 }
 
 /** Per-item means for one period, keyed by evaluator group + criterion. */
@@ -107,10 +96,10 @@ function PeriodCompare({ db, periods, data, dept }) {
   const A = periods.find((p) => p.id === aSel) || periods.at(-2);
   const B = periods.find((p) => p.id === bSel) || periods.at(-1);
   const inDept = (r) => dept === 'ALL' || r.dept === dept;
-  const before = new Map((data[A.id] || []).filter(inDept).map((r) => [r.targetId, r]));
+  const before = new Map((data[A.id] || []).filter(inDept).map((r) => [`${r.targetId}|${r.type}`, r]));
   const fromA = periodMax(db, A.id), toB = periodMax(db, B.id), on = (x) => convertScore(x, fromA, toB); // another final scale: A is shown on B's
-  const rows = (data[B.id] || []).filter(inDept).filter((r) => before.has(r.targetId))
-    .map((r) => ({ r, a: on(before.get(r.targetId).final), b: r.final, d: +(r.final - on(before.get(r.targetId).final)).toFixed(2) }))
+  const rows = (data[B.id] || []).filter(inDept).filter((r) => before.has(`${r.targetId}|${r.type}`))
+    .map((r) => ({ r, a: on(before.get(`${r.targetId}|${r.type}`).final), b: r.final, d: +(r.final - on(before.get(`${r.targetId}|${r.type}`).final)).toFixed(2) }))
     .sort((x, y) => x.d - y.d);
   const up = rows.filter((x) => x.d > 0).length, down = rows.filter((x) => x.d < 0).length;
   const notes = comparability(db, A, B);
@@ -130,11 +119,7 @@ function PeriodCompare({ db, periods, data, dept }) {
           <table>
             <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>{A.name}</th><th>{B.name}</th><th>Change</th></tr></thead>
             <tbody>{rows.map(({ r, a, b, d }) => (
-<<<<<<< HEAD
-              <tr key={r.targetId}><td>{r.target.name}</td><td>{TARGET_TYPES[r.type]}</td><td>{deptName(db, r.dept)}</td><td>{fmt(a)}</td><td>{fmt(b)}</td>
-=======
-              <tr key={`${r.targetId}|${r.type}`}><td>{r.target.name}</td><td>{evaluateeRoleName(db, r.type)}</td><td>{deptName(db, r.target.dept)}</td><td>{fmt(a)}</td><td>{fmt(b)}</td>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+              <tr key={`${r.targetId}|${r.type}`}><td>{r.target.name}</td><td>{evaluateeRoleName(db, r.type)}</td><td>{deptName(db, r.dept)}</td><td>{fmt(a)}</td><td>{fmt(b)}</td>
                 <td>{d > 0 ? <Badge kind="completed">▲ {d.toFixed(2)}</Badge> : d < 0 ? <Badge kind="overdue">▼ {Math.abs(d).toFixed(2)}</Badge> : <span className="muted">no change</span>}</td></tr>
             ))}</tbody>
           </table>
@@ -194,11 +179,8 @@ export default function Analytics() {
 
   // participation per department
   const participation = depts.map((d) => {
-<<<<<<< HEAD
-    const st = db.sections.filter((s) => personIn(db, pid, db.users.find((u) => u.id === s.facultyId)).dept === d.id).map((s) => sectionStats(db, pid, s.id)).filter((s) => s.required);
-=======
-    const st = db.sections.filter((s) => s.dept === d.id).flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+    const st = db.sections.filter((s) => personIn(db, pid, db.users.find((u) => u.id === s.facultyId)).dept === d.id)
+      .flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
     const enrolled = st.reduce((a, s) => a + s.required, 0), answered = st.reduce((a, s) => a + s.responded, 0);
     return { department: short(d.name), classes: st.length, counted: st.filter((s) => s.valid).length, excluded: st.filter((s) => !s.valid).length, enrolled, answered, rate: enrolled ? answered / enrolled : null };
   }).filter((r) => r.classes);

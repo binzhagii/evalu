@@ -80,7 +80,7 @@ function TaskCard({ t, s, onOpen }) {
   const sec = db.sections.find((x) => x.id === t.sectionId);
   const ins = formForTask(db, t);
   const answered = t.draft ? Object.keys(t.draft.answers || {}).length : 0;
-  const cls = sec && db.classProgress?.[`${t.periodId}|${sec.id}`]; // how many of my class answered (a number only)
+  const cls = sec && db.classProgress?.[`${t.periodId}|${sec.id}|${t.targetType || targetType(db, tg)}`]; // how many of my class answered (a number only)
   return (
     <div className={`task-card ${s}`}>
       <div className="task-top">

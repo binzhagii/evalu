@@ -3,8 +3,8 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
-  TARGET_TYPES, CLASS_TYPES, activeFormula, currentPolicy, defaultFormula, deptName, formGroups, formulaSnapshot, plural, groupName, groupsOf,
-  canSeeAll, computeFinal, computeTarget, howInWords, targetsOf, personIn, methodOf, targetType, toolName, toolParts, toolProblems, toolStatus, finalMax,
+  CLASS_TYPES, activeFormula, currentPolicy, defaultFormula, deptName, formGroups, formulaSnapshot, plural, groupName, groupsOf,
+  canSeeAll, computeFinal, computeTarget, howInWords, targetsOf, personIn, methodOf, targetTypesIn, targetTypesOf, evaluateeRoles, evaluateeRoleName, toolName, toolParts, toolProblems, toolStatus, finalMax,
 } from '../lib/logic';
 import { Card, Select, Badge, Icon, useNav, fmt } from '../ui';
 
@@ -45,8 +45,8 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
   const closed = db.periods.filter((p) => p.status === 'closed' && canSeeAll(user, p)); // a VP sees only the periods sent to them
   const [pid, setPid] = useState(closed.at(-1)?.id || '');
   const [showList, setShowList] = useState(false);
-  const people = targetsOf(db, pid).filter((u) => { const who = personIn(db, pid, u); return who.type === tt && (!dept || who.dept === dept); });
-  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id), next: computeTarget(db, pid, u.id, { formula: draft }) }))
+  const people = targetsOf(db, pid).filter((u) => { const who = personIn(db, pid, u, tt); return targetTypesIn(db, pid, u).includes(tt) && (!dept || who.dept === dept); });
+  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id, { targetType: tt }), next: computeTarget(db, pid, u.id, { formula: draft, targetType: tt }) }))
     .filter((r) => r.now.final != null || r.next.final != null || r.now.status === 'separate' || r.next.status === 'separate') : []), [db, pid, draft]); // eslint-disable-line react-hooks/exhaustive-deps
   const sameResult = (a, b) => JSON.stringify(a.groupResults || a.final) === JSON.stringify(b.groupResults || b.final);
   const changed = real.filter((r) => !sameResult(r.now, r.next));
@@ -69,7 +69,7 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
       {closed.length > 0 && (
         <p>
           On <Select value={pid} onChange={setPid}>{closed.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>:{' '}
-          <b>{changed.length} of {real.length}</b> {TARGET_TYPES[tt].toLowerCase()} would get a different rating.{' '}
+          <b>{changed.length} of {real.length}</b> {evaluateeRoleName(db, tt).toLowerCase()} would get a different rating.{' '}
           {changed.length > 0 && <button className="link" onClick={() => setShowList(!showList)}>{showList ? 'Hide' : 'See who'}</button>}
           <span className="muted small"> (Nothing is changed: this is only a test.)</span>
         </p>
@@ -97,17 +97,18 @@ function StatusNow({ t, d = '' }) {
 const ownDepts = (db, t) => [...new Set((db.formulas || []).filter((f) => f.targetType === t && f.dept && f.status !== 'archived').map((f) => f.dept))];
 export function Overview({ onOpen }) {
   const { db } = useApp();
+  const types = evaluateeRoles(db).filter((r) => r.active !== false && formGroups(db, r.id).length).map((r) => r.id);
   return (
     <Card title="Who is rated, and how">
       <p className="muted">Each category has its own formula. Open one to see it or change it.</p>
       <table className="fx-overview">
         <thead><tr><th>Who is rated</th><th>Who rates them now</th><th>Status</th><th /></tr></thead>
-        <tbody>{Object.keys(TARGET_TYPES).flatMap((t) => [[t, ''], ...ownDepts(db, t).map((d) => [t, d])]).map(([t, d]) => (
+        <tbody>{types.flatMap((t) => [[t, ''], ...ownDepts(db, t).map((d) => [t, d])]).map(([t, d]) => (
           <tr key={t + d}>
-            <td className={d ? 'fx-dept' : undefined}><button className="link tool-open" onClick={() => onOpen(t, d)}>{d ? `only ${deptName(db, d)}` : TARGET_TYPES[t]}</button></td>
+            <td className={d ? 'fx-dept' : undefined}><button className="link tool-open" onClick={() => onOpen(t, d)}>{d ? `only ${deptName(db, d)}` : evaluateeRoleName(db, t)}</button></td>
             <td>{groupsText(db, formulaNow(db, t, d || null))}</td>
             <td><StatusNow t={t} d={d} /></td>
-            <td><button className="ghost" aria-label={`Open ${TARGET_TYPES[t]}${d ? ` (only ${deptName(db, d)})` : ''}`} onClick={() => onOpen(t, d)}>Open</button></td>
+            <td><button className="ghost" aria-label={`Open ${evaluateeRoleName(db, t)}${d ? ` (only ${deptName(db, d)})` : ''}`} onClick={() => onOpen(t, d)}>Open</button></td>
           </tr>
         ))}</tbody>
       </table>
@@ -121,7 +122,7 @@ export function Shares({ f, tt }) {
   return (
     <>
       <table className="fx-comps"><tbody>{f.components.map((c) => <tr key={c.group}><td><b>{groupName(db, c.group)}</b></td><td>{m?.separateGroups ? <span>Separate result</span> : m?.equalShares ? <span>Equal share of overall result</span> : m?.usesWeights ? (c.weight == null || c.weight === '' ? <Badge kind="overdue">not set</Badge> : <b>{c.weight}%</b>) : m?.usesExpression ? <span>Used by written formula</span> : <span>Included in formula</span>}</td></tr>)}</tbody></table>
-      {!f.components.length && <p className="muted">No evaluator group yet, so {TARGET_TYPES[tt]} get no rating.</p>}
+      {!f.components.length && <p className="muted">No evaluator group yet, so {evaluateeRoleName(db, tt)} get no rating.</p>}
     </>
   );
 }
@@ -130,12 +131,12 @@ export function OwnFormulas({ tt, onOpen }) {
   const { db } = useApp();
   const [d, setD] = useState('');
   const own = ownDepts(db, tt);
-  const has = new Set(db.users.filter((u) => u.active !== false && targetType(db, u) === tt).map((u) => u.dept));
+  const has = new Set(db.users.filter((u) => u.active !== false && targetTypesOf(db, u).includes(tt)).map((u) => u.dept));
   const others = db.departments.filter((x) => x.active !== false && has.has(x.id) && !own.includes(x.id));
   return (
     <Card title="Departments with their own formula">
       <p className="muted">Every department uses the formula above. Give a department its own only when its rating rule differs; from then on it does not follow the others.</p>
-      {own.length === 0 ? <p>No department has its own formula for {TARGET_TYPES[tt]}.</p> : (
+      {own.length === 0 ? <p>No department has its own formula for {evaluateeRoleName(db, tt)}.</p> : (
         <table>
           <thead><tr><th>Department</th><th>Who rates them now</th><th>Status</th><th /></tr></thead>
           <tbody>{own.map((x) => <tr key={x}><td><b>{deptName(db, x)}</b></td><td>{groupsText(db, formulaNow(db, tt, x))}</td><td><StatusNow t={tt} d={x} /></td><td><button className="ghost" aria-label={`Open ${deptName(db, x)}`} onClick={() => onOpen(x)}>Open</button></td></tr>)}</tbody>
@@ -145,7 +146,7 @@ export function OwnFormulas({ tt, onOpen }) {
         <label className="inline">Give a department its own formula <Select value={d} onChange={setD} aria-label="Department that gets its own formula"><option value="">Choose the department…</option>{others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></label>
         <button disabled={!d} onClick={() => onOpen(d)}>Continue</button>
       </div>
-      <p className="muted small">Only departments with people rated as {TARGET_TYPES[tt]} are listed.</p>
+      <p className="muted small">Only departments with people rated as {evaluateeRoleName(db, tt)} are listed.</p>
     </Card>
   );
 }
@@ -204,7 +205,7 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
   const used = new Set(base.components.map((c) => c.group));
   const weighted = !!methodOf(base.method, base.methodVersion ?? 1)?.usesWeights;
   const steps = weighted ? 3 : 2;
-  const choices = (db.evaluatorGroups || []).filter((g) => g.active !== false && !used.has(g.id) && (g.id !== 'ST' || ['COLLEGE_FACULTY', 'BASICED_TEACHER', 'CI'].includes(tt)));
+  const choices = (db.evaluatorGroups || []).filter((g) => g.active !== false && !used.has(g.id));
   const [step, setStep] = useState(1);
   const [group, setGroup] = useState(first || '');
   const [copyFrom, setCopyFrom] = useState('');
@@ -214,7 +215,7 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
   const label = group ? groupName(db, group) : '';
 
   // every target is rated by the members in the same department, except themselves
-  const targets = db.users.filter((u) => u.active !== false && targetType(db, u) === tt && (!dept || u.dept === dept));
+  const targets = db.users.filter((u) => u.active !== false && targetTypesOf(db, u).includes(tt) && (!dept || u.dept === dept));
   const raters = new Map();
   for (const u of db.users) if (['TP', 'NTP'].includes(u.role) && u.active !== false && group && groupsOf(db, u).includes(group)) raters.set(u.dept, [...(raters.get(u.dept) || []), u.id]);
   const per = targets.map((t) => (raters.get(t.dept) || []).filter((id) => id !== t.id).length);
@@ -242,12 +243,12 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
             <Select value={group} onChange={setGroup} aria-label="Group"><option value="">Choose a group…</option>{choices.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</Select>
             <span className="muted">Not in the list? <button className="link" onClick={onNewGroup}>Create a new group</button></span>
           </div>
-          {group && group !== 'ST' && (count ? <p>Each person in <b>{label}</b> rates the {TARGET_TYPES[tt].toLowerCase()} of their own department, except themselves: <b>{plural(count, 'evaluation')}</b> in all, up to {plural(most, 'rater')} for each person.{count > 500 && ' That is a lot: each rater answers one form per person.'}</p>
+          {group && group !== 'ST' && (count ? <p>Each person in <b>{label}</b> rates the {evaluateeRoleName(db, tt).toLowerCase()} of their own department, except themselves: <b>{plural(count, 'evaluation')}</b> in all, up to {plural(most, 'rater')} for each person.{count > 500 && ' That is a lot: each rater answers one form per person.'}</p>
             : <div className="note warn">Nobody in {label} shares a department with the people rated, so no evaluation would be created yet.</div>)}
-          {group === 'ST' && <p>The students of each class rate their teacher.</p>}
+          {group === 'ST' && <p>The students of each class rate the {evaluateeRoleName(db, tt).toLowerCase()}.</p>}
         </>}
-        {step === 2 && (hasTool ? <p><b>{label}</b> already has a tool for {TARGET_TYPES[tt]}, so there is nothing to do here.</p> : <>
-          <p><b>{label}</b> has no tool for {TARGET_TYPES[tt]} yet. It starts as a draft, and you finish it under Evaluation tools.</p>
+        {step === 2 && (hasTool ? <p><b>{label}</b> already has a tool for {evaluateeRoleName(db, tt)}, so there is nothing to do here.</p> : <>
+          <p><b>{label}</b> has no tool for {evaluateeRoleName(db, tt)} yet. It starts as a draft, and you finish it under Evaluation tools.</p>
           <label>Start from<br /><Select value={copyFrom} onChange={setCopyFrom} aria-label="Tool"><option value="">An empty tool</option>{copies.map((i) => <option key={i.id} value={i.id}>A copy of: {toolName(db, i)}{i.variant ? ` (${CLASS_TYPES[i.variant]})` : ''}</option>)}</Select></label>
         </>)}
         {step === 2 && !weighted && <p className="muted">This rating setting does not assign percentages between evaluator groups. The new group will produce its own result.</p>}

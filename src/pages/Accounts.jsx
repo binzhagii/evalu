@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
-<<<<<<< HEAD
-import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups } from '../lib/logic';
-import { Card, Select, Badge, Avatar, Empty, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
-=======
-import { ROLES, POSITIONS, needsDept, deptName, missingUbDepartments, isNursingDept, nursingDepts, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoles, evaluateeRoleName, accessRoleName, targetType, targetTypesOf } from '../lib/logic';
-import { Card, Select, Badge, Avatar, Empty, SaveInput, newestFirst, usePages, ask } from '../ui';
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, missingUbDepartments, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoles, evaluateeRoleName, accessRoleName, targetType, targetTypesOf } from '../lib/logic';
+import { Card, Select, Badge, Avatar, Empty, SaveInput, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
 
 /* ---------------- change your own password ---------------- */
 export function PasswordForm({ onDone, submitLabel = 'Change password', askCurrent = true }) {
@@ -176,11 +171,7 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
         <label>Position<br /><Select value={f.position} onChange={setPosition}>{positions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></label>
         {needsDept(f.role) && (
           <label>Department<br />
-<<<<<<< HEAD
-            <Select value={f.dept} onChange={(v) => setF((x) => ({ ...x, dept: v }))}>
-=======
             <Select value={f.dept} onChange={setDepartment}>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
               <option value="">Choose…</option>
               {deptChoices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
@@ -188,13 +179,8 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
         )}
       </div>
       {f.position === 'ci' && <p className="muted">Clinical Instructors are only in the School of Nursing, so only Nursing students evaluate them.</p>}
-<<<<<<< HEAD
-      {f.position === 'ci' && !nursingDepts(db).length && <div className="note warn">Add the School of Nursing under Departments & offices first.</div>}
-      {['TP', 'NTP'].includes(f.role) && (
-=======
       {f.position === 'ci' && !nursingDepts(db).length && <div className="note warn">Add the School of Nursing under Departments first.</div>}
       {f.role !== 'ST' && (
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
         <div className="row">
           <span className="muted">Can evaluate as:</span>
           {groups.map((g) => <label key={g.id} className="inline"><input type="checkbox" checked={(f.evaluatorGroupIds || []).includes(g.id)} onChange={() => toggleEvaluatorGroup(g.id)} /> {g.name}</label>)}
@@ -261,7 +247,6 @@ function StaffImport() {
   const [busy, setBusy] = useState(false);
   const run = async (preview) => { setBusy(true); const r = await act('importStaff', { csv, preview }); setBusy(false); if (r) { setOut(r); if (!preview && !r.errorCount) setCsv(''); } };
   return (
-<<<<<<< HEAD
     <Card title="Import staff from a file">
         <p className="muted">For deans, chairs, principals, office heads and staff. Teachers and students come from class lists.</p>
         <p className="muted">One person per line: <code>name, UB email, position, department or office</code>. The department can be its name or its letters, for example SIT. People who already have an account are skipped.</p>
@@ -275,7 +260,24 @@ function StaffImport() {
           {out.passwords?.length > 0 && <><p><b>Temporary passwords.</b> Give each one privately. Until the person signs in, you can see it again under Accounts.</p>
             <table><thead><tr><th>Name</th><th>UB email</th><th>Temporary password</th></tr></thead><tbody>{out.passwords.map((p) => <tr key={p.username}><td>{p.name}</td><td>{p.email}</td><td><code className="temp-pw">{p.tempPassword}</code></td></tr>)}</tbody></table></>}
         </div>}
-=======
+    </Card>
+  );
+}
+
+/** HR adds, renames and removes departments. The type decides which weights a teacher's result uses. */
+function Departments() {
+  const { db, act } = useApp();
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState('college');
+  const [msg, setMsg] = useState('');
+  const people = (id) => db.users.filter((u) => u.dept === id).length;
+  const inUse = (id) => people(id) > 0 || db.sections.some((s) => s.dept === id) || db.instruments.some((i) => i.dept === id);
+  const add = async () => {
+    setMsg('');
+    if (!name.trim()) return setMsg('Type the department name first.');
+    if (await act('addDepartment', { name, kind })) { setMsg(`${name.trim()} added.`); setName(''); }
+  };
+  return (
     <Card title={`Departments (${db.departments.length})`}>
       {db.departments.length === 0 && <div className="note warn"><b>Add your departments first.</b> Every student, teacher and staff member belongs to one.</div>}
       {missingUbDepartments(db).length > 0 && (
@@ -433,7 +435,6 @@ function AccessRoles() {
         <button onClick={add}>Add access role</button>
       </div>
       {msg && <div className="note">{msg}</div>}
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
     </Card>
   );
 }
@@ -479,11 +480,7 @@ export function Accounts() {
   };
 
   const s = q.trim().toLowerCase();
-<<<<<<< HEAD
-  const list = newestFirst(db.users).filter((u) => (!role || u.role === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
-=======
-  const list = newestFirst(db.users).filter((u) => (!role || (u.accessRoleId || u.role) === role) && (!dept || u.dept === dept) && (showInactive || u.active)
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  const list = newestFirst(db.users).filter((u) => (!role || (u.accessRoleId || u.role) === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
     && (!s || u.name.toLowerCase().includes(s) || u.username.toLowerCase().includes(s) || (u.email || '').toLowerCase().includes(s)));
   const { rows, bar } = usePages(list, `${role}|${dept}|${showInactive}|${notYet}|${s}`, 10);
   const tabs = [['list', 'Accounts'], ['import', 'Import staff'], ['emails', 'Emails']];
@@ -503,7 +500,7 @@ export function Accounts() {
   if (person) {
     return (
       <Screen title={`Edit ${person.name}`} backTo={fromDept ? `Back to ${deptName(db, args.deptId)}` : 'All accounts'} onBack={close}>
-        <AccountForm initial={{ name: person.name, username: person.username, email: person.email || '', role: person.role, position: person.position, dept: person.dept || '', sectionIds: enrolled(person.id), evaluatorGroupIds: person.evaluatorGroupIds || evaluatorGroups(person) }}
+        <AccountForm initial={{ name: person.name, username: person.username, email: person.email || '', role: person.role, accessRoleId: person.accessRoleId || person.role, position: person.position, dept: person.dept || '', sectionIds: enrolled(person.id), evaluatorGroupIds: person.evaluatorGroupIds || evaluatorGroups(person), evaluateeTypeIds: targetTypesOf(db, person) }}
           onSave={update} onCancel={close} saveLabel="Save changes" />
       </Screen>
     );
@@ -515,12 +512,10 @@ export function Accounts() {
       <div className="note">
         <b>Most student and teacher accounts are created when you import a class list.</b> Use this page for one person at a time, or to update a name, or reset a password. A new account's first password is the person's ID (student number or username); an email tells them, and they must create their own password at the first sign-in.
       </div>
-<<<<<<< HEAD
-=======
+
       <Departments />
       <AccessRoles />
       <EvaluatorGroups />
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
 
       {temp && <TempPasswordNote info={temp} onClose={() => setTemp(null)} />}
       {msg && <div className="note">{msg}</div>}
@@ -528,19 +523,11 @@ export function Accounts() {
       {tab === 'import' && <StaffImport />}
       {tab === 'emails' && <Outbox />}
 
-<<<<<<< HEAD
       {tab === 'list' && <Card title={`Accounts (${list.length})`} actions={<button onClick={() => { setAdding(true); setTemp(null); setMsg(''); }}>+ New account</button>}>
         <div className="row">
           <input placeholder="Search name, username or email" aria-label="Search accounts by name, username or email" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select value={role} onChange={setRole} aria-label="Filter by role"><option value="">All roles</option>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <Select value={role} onChange={setRole} aria-label="Filter by role"><option value="">All roles</option>{(db.accessRoles || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
           <Select value={dept} onChange={setDept} aria-label="Filter by department"><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
-=======
-      <Card title={`Accounts (${list.length})`} actions={
-        <div className="row" style={{ margin: 0 }}>
-          <input placeholder="Search name, username or email" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select value={role} onChange={setRole}><option value="">All roles</option>{db.accessRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
-          <Select value={dept} onChange={setDept}><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
           <label className="inline muted"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show deactivated</label>
           <label className="inline muted"><input type="checkbox" checked={notYet} onChange={(e) => setNotYet(e.target.checked)} /> Only not signed in yet ({db.users.filter((u) => u.active && u.mustChangePassword).length})</label>
         </div>
@@ -548,16 +535,7 @@ export function Accounts() {
         <table>
           <thead><tr><th>Name</th><th>Username / email</th><th>Role</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
-<<<<<<< HEAD
             {rows.map((u) => (
-=======
-            {rows.map((u) => editing === u.id ? (
-              <tr key={u.id}><td colSpan={6}>
-                <AccountForm initial={{ name: u.name, username: u.username, email: u.email || '', role: u.role, accessRoleId: u.accessRoleId || u.role, position: u.position, dept: u.dept || '', sectionIds: enrolled(u.id), evaluatorGroupIds: u.evaluatorGroupIds || evaluatorGroups(u), evaluateeTypeIds: targetTypesOf(db, u) }}
-                  onSave={update} onCancel={() => setEditing(null)} saveLabel="Save changes" />
-              </td></tr>
-            ) : (
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
               <tr key={u.id} className={u.active ? '' : 'inactive'}>
                 <td><span className="who-cell"><Avatar name={u.name} size={30} />{u.name}{u.id === user.id && <span className="muted"> (you)</span>}</span></td>
                 <td><code>{u.username}</code><br /><span className="muted">{u.email}</span></td>

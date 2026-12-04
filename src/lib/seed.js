@@ -2,11 +2,8 @@
 // All names, criteria text and ratings below are SAMPLE data, editable in the app.
 // Used by the server (server/seed.js) to fill an empty database, and by the tests.
 // Passwords are not part of this data; the server hashes DEMO_PASSWORD for every account.
-<<<<<<< HEAD
 import { LEADER_RULES, UB_DEPARTMENTS, DEFAULT_EVALUATOR_GROUPS, generateTasks, runThresholdCheck, formForTask, targetType, termOf, effectiveWeights } from './logic.js';
-=======
-import { UB_DEPARTMENTS, DEFAULT_EVALUATOR_GROUPS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, generateTasks, runThresholdCheck, formForTask, targetType, effectiveWeights } from './logic.js';
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+import { DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES } from './logic.js';
 import { installUbForms } from './ubInstall.js';
 
 export const DEMO_PASSWORD = 'demo1234';
@@ -18,11 +15,7 @@ function rng(seed) {
 
 export function buildSeed() {
   const R = rng(2026);
-<<<<<<< HEAD
-  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [], settings: { commentsWordForWord: true, lowLine350: true, leadersRated: true } };
-=======
-  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), evaluateeRoles: DEFAULT_EVALUATEE_ROLES.map((r) => ({ ...r })), accessRoles: DEFAULT_ACCESS_ROLES.map((r) => ({ ...r })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [] };
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  const db = { version: 1, departments: [], evaluatorGroups: DEFAULT_EVALUATOR_GROUPS.map((g) => ({ ...g })), evaluateeRoles: DEFAULT_EVALUATEE_ROLES.map((r) => ({ ...r })), accessRoles: DEFAULT_ACCESS_ROLES.map((r) => ({ ...r })), users: [], sections: [], criteria: [], instruments: [], rules: {}, periods: [], tasks: [], requests: [], pastResults: [], notifications: [], settings: { commentsWordForWord: true, lowLine350: true, leadersRated: true } };
   // the real UB departments; the sample people work in three of them (ids A, B and C) and in Basic Education
   db.departments = [
     { id: 'A', name: 'School of Information Technology (SIT)', kind: 'college' },

@@ -2,13 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import { topicsOf, summarizeTopics, TOPICS } from '../lib/comments';
 import {
-<<<<<<< HEAD
-  TARGET_TYPES, computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
+  computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
   itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax, plural, commentsByForm,
-=======
-  computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById,
-  itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, approvalRuleText, formulaWords, howInWords, isEvaluatee, stageAtLeast, targetsOf, commentParts, targetType, evaluateeRoleName, sectionStatsByRole,
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  targetType, evaluateeRoleName, sectionStatsByRole,
 } from '../lib/logic';
 import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs } from '../ui';
 import { ReleaseSteps } from './Overview';
@@ -126,9 +122,9 @@ export function Computation({ res, db }) {
 }
 
 export function ResultCard({ res, db, periodId, own = false }) {
-  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId);
-  const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => s.section.id));
-  const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(t.sectionId)));
+  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId && (t.targetType || targetType(db, res.target)) === res.type);
+  const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => `${s.section.id}|${s.targetRole || res.type}`));
+  const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(`${t.sectionId}|${t.targetType || res.type}`)));
   const shown = hasFinal(res), separate = res.status === 'separate', top = periodMax(db, periodId);
   return (
     <div className="result">
@@ -136,11 +132,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
         {!own && <Avatar name={res.target.name} size={44} />}
         <div className="result-who">
           {!own && <b>{res.target.name}</b>}
-<<<<<<< HEAD
-          <span className="muted">{TARGET_TYPES[res.type]} · {deptName(db, res.dept)}</span>
-=======
-          <span className="muted">{evaluateeRoleName(db, res.type)} · {deptName(db, res.target.dept)}</span>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+          <span className="muted">{evaluateeRoleName(db, res.type)} · {deptName(db, res.dept)}</span>
         </div>
         <div className={`score-box ${shown ? '' : 'none'}`}>
           <span className="score-num">{separate ? 'Separate' : shown ? fmt(res.final) : '—'}</span>
@@ -171,9 +163,9 @@ export function ResultCard({ res, db, periodId, own = false }) {
           <thead><tr><th>Class</th><th>Students answered</th><th>Result</th><th>Score</th></tr></thead>
           <tbody>
             {res.sections.map((x) => (
-              <tr key={x.section.id}>
+              <tr key={`${x.section.id}|${x.targetRole || res.type}`}>
                 <td>{x.section.code} <span className="muted">{x.section.subject}</span></td>
-                <td><div className="meter-row"><Meter value={x.rate} mark={0.5} /><span>{x.responded}/{x.required} <span className="muted">(needs {x.needed})</span></span></div></td>
+                <td><div className="meter-row"><Meter value={x.rate} mark={x.required ? x.needed / x.required : 0} /><span>{x.responded}/{x.required} <span className="muted">(needs {x.needed})</span></span></div></td>
                 <td>{x.valid ? <Badge kind="completed">counted</Badge> : <Badge kind="overdue">left out (not enough answers)</Badge>}</td><td>{fmt(x.score)}</td>
               </tr>
             ))}
@@ -182,7 +174,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
       )}
       <div className="item-reports">
         {res.sections.filter((s) => s.valid).map((s) => {
-          const ts = tasks.filter((t) => t.sectionId === s.section.id);
+          const ts = tasks.filter((t) => t.sectionId === s.section.id && (t.targetType || res.type) === res.type);
           return (
             <details key={s.section.id}><summary>Results per question · {s.section.code} {s.section.subject} <span className="muted">({s.responded} students)</span></summary>
               <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem, periodMax(db, periodId))} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
@@ -206,20 +198,16 @@ export function ResultCard({ res, db, periodId, own = false }) {
 
 /** FR16: department-wide per-item summary: the department, number of respondents and results per item. */
 export function DeptSummary({ db, periodId, dept }) {
-  const people = new Set(targetsInDept(db, periodId, dept).map((u) => u.id));
+  const results = computeAll(db, periodId).filter((r) => r.dept === dept);
+  const people = new Set(results.map((r) => r.targetId));
   const tasks = db.tasks.filter((t) => t.periodId === periodId && people.has(t.targetId));
-<<<<<<< HEAD
-  const valid = countedSections(db, periodId);
-  const counted = tasks.filter((t) => t.group !== 'ST' || valid.has(t.sectionId));
-=======
-  const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, periodId, s.id).filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
+  const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, periodId, s.id)
+    .filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
   const counted = tasks.filter((t) => t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`));
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   const groups = [...new Set(counted.map((t) => t.group))];
   const [gSel, setG] = useState('');
   const g1 = groups.includes(gSel) ? gSel : groups[0];
   const respondents = counted.filter((t) => t.response).length;
-  const results = computeAll(db, periodId).filter((r) => r.dept === dept);
   const withScore = results.filter(hasFinal);
   const avg = withScore.length ? withScore.reduce((a, r) => a + r.final, 0) / withScore.length : null;
   const separateCount = results.filter((r) => r.status === 'separate').length;
@@ -429,11 +417,7 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
     sheet = <Sheet policy={pol} title="Evaluation Summary of Personnel" period={period}
       info={[['Personnel evaluated', all.length], ['With a final rating', all.filter(hasFinal).length]]}
       sections={[{ columns: ['Name', 'Type', 'Department', 'Final rating', 'Interpretation', 'Remarks'],
-<<<<<<< HEAD
-        rows: all.map((r) => [r.target.name.toUpperCase(), TARGET_TYPES[r.type], deptName(db, r.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
-=======
-        rows: all.map((r) => [r.target.name.toUpperCase(), evaluateeRoleName(db, r.type), deptName(db, r.target.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+        rows: all.map((r) => [r.target.name.toUpperCase(), evaluateeRoleName(db, r.type), deptName(db, r.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
   } else if (tab === 'subject') {
     sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Subject" period={period}
       sections={[{ columns: ['Subject', 'Sections', 'Counted sections', 'Average rating', 'Interpretation'],
@@ -443,40 +427,26 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
           return [sub, list.length, v.length, twoDp(a), ratingWord(a)];
         }) }]} />;
   } else if (tab === 'section') {
-<<<<<<< HEAD
     sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Section" period={period}
-      info={[['Rule', `A class counts when ${ruleWords(policyFor(db, pid))} answered`]]}
-      sections={[{ columns: ['Section', 'Subject', 'Faculty', 'Respondents', 'Response rate', 'Result', 'Rating', 'Interpretation'],
-        rows: secRows.map((s) => [s.section.code, s.section.subject, userById(db, s.section.facultyId)?.name.toUpperCase(), `${s.responded} of ${s.required}`, pct(s.rate), s.valid ? 'Counted' : 'Excluded', twoDp(s.score), s.valid ? ratingWord(s.score) : '—']) }]} />;
-  } else if (tab === 'department') {
-    const people = new Set(targetsInDept(db, pid, dept).map((u) => u.id));
-    const valid = countedSections(db, pid);
-    const counted = db.tasks.filter((t) => t.periodId === pid && people.has(t.targetId) && (t.group !== 'ST' || valid.has(t.sectionId)));
-    const results = all.filter((r) => r.dept === dept);
-=======
-    sheet = <SummarySheet title="Faculty Evaluation Summary per Section" period={period}
-      info={[['Rule', 'A class counts only if at least half of the class plus one answered']]}
+      info={[['Rule', 'Each evaluatee role uses its saved participation threshold; required counts are shown per class.']]}
       sections={[{ columns: ['Section', 'Subject', 'Faculty', 'Evaluatee role', 'Respondents', 'Response rate', 'Result', 'Rating', 'Interpretation'],
         rows: secRows.map((s) => [s.section.code, s.section.subject, userById(db, s.section.facultyId)?.name.toUpperCase(), evaluateeRoleName(db, s.targetRole), `${s.responded} of ${s.required}`, pct(s.rate), s.valid ? 'Counted' : 'Excluded', twoDp(s.score), s.valid ? ratingWord(s.score) : '—']) }]} />;
   } else if (tab === 'department') {
-    const people = new Set(targetsOf(db).filter((u) => u.dept === dept).map((u) => u.id));
-    const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, pid, s.id).filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
-    const counted = db.tasks.filter((t) => t.periodId === pid && people.has(t.targetId) && (t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`)));
-    const results = all.filter((r) => r.target.dept === dept);
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+    const results = all.filter((r) => r.dept === dept);
+    const people = new Set(results.map((r) => r.targetId));
+    const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, pid, s.id)
+      .filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
+    const counted = db.tasks.filter((t) => t.periodId === pid && people.has(t.targetId)
+      && (t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`)));
     const withScore = results.filter(hasFinal);
     const avg = withScore.length ? withScore.reduce((a, r) => a + r.final, 0) / withScore.length : null;
     // one table per evaluator group and form (e.g. the Program Chair rates the Dean and the faculty on different forms)
     const answered = counted.filter((t) => t.response);
-    const keyOf = (t) => t.group + '|' + (formOfTask(db, t)?.id || '');
+    const keyOf = (t) => `${t.targetType || targetType(db, userById(db, t.targetId))}|${t.group}|${formOfTask(db, t)?.id || ''}`;
     const groupSections = [...new Set(answered.map(keyOf))].map((k) => {
       const ts = answered.filter((t) => keyOf(t) === k);
       const g = ts[0].group;
-<<<<<<< HEAD
-      const kinds = [...new Set(ts.map((t) => TARGET_TYPES[personIn(db, pid, userById(db, t.targetId)).type]))].join(', ');
-=======
       const kinds = [...new Set(ts.map((t) => evaluateeRoleName(db, t.targetType || targetType(db, userById(db, t.targetId)))))].join(', ');
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
       const catOf = categoryLookup(db, ts);
       const order = catOf?.order || {};
       const stats = itemStats(ts, policyFor(db, pid).lowItem, periodMax(db, pid)).sort((a, b) => (order[a.criterionId] ?? 999) - (order[b.criterionId] ?? 999));
@@ -514,13 +484,8 @@ export default function Reports() {
   const args = useNavArgs();
   const [pidSel, setPid] = useState(args.periodId || periods[periods.length - 1]?.id);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
-<<<<<<< HEAD
   const [tab, setTab] = useState(args.tab || (user.role === 'HR' ? 'ubprint' : 'overall'));
-  const [tid, setTid] = useState('');
-=======
-  const [tab, setTab] = useState(user.role === 'HR' ? 'ubprint' : 'overall');
   const [resultKey, setResultKey] = useState('');
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
   const [deptSel, setDept] = useState(db.departments[0]?.id);
   const dept = db.departments.some((d) => d.id === deptSel) ? deptSel : db.departments[0]?.id;
   const all = useMemo(() => (pid ? computeAll(db, pid) : []), [db, pid]);
@@ -572,15 +537,9 @@ export default function Reports() {
         <table>
           <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score / group results</th><th>Status</th></tr></thead>
           <tbody>{all.map((r) => (
-<<<<<<< HEAD
-            <tr key={r.targetId}><td><button className="link" onClick={() => { setTid(r.targetId); setTab('individual'); }}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td><td>{deptName(db, r.dept)}</td>
+            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => { setResultKey(keyOfResult(r)); setTab('individual'); }}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td><td>{deptName(db, r.dept)}</td>
               <td>{r.status === 'separate' ? <span>{Object.entries(r.groupResults || {}).map(([g, score]) => `${groupName(db, g)}: ${fmt(score)}`).join(' · ') || 'No group results yet'}</span> : <div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div>}</td>
               <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind={r.status === 'separate' ? 'info' : 'pending'}>{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
-=======
-            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => { setResultKey(keyOfResult(r)); setTab('individual'); }}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td><td>{deptName(db, r.target.dept)}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / 4} tone="brand" /><b>{fmt(r.final)}</b></div></td>
-              <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind="pending">{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
           ))}</tbody>
         </table>
       )}
@@ -597,7 +556,7 @@ export default function Reports() {
         <table>
           <thead><tr><th>Section</th><th>Faculty</th><th>Evaluatee role</th><th>Responded</th><th>Rate</th><th>Result</th><th>Score</th></tr></thead>
           <tbody>{secRows.map((s) => (
-            <tr key={`${s.section.id}|${s.targetRole}`}><td>{s.section.code}</td><td>{userById(db, s.section.facultyId).name}</td><td>{evaluateeRoleName(db, s.targetRole)}</td><td><div className="meter-row"><Meter value={s.rate} mark={0.5} /><span>{s.responded}/{s.required} <span className="muted">(needs {s.needed})</span></span></div></td><td>{pct(s.rate)}</td>
+            <tr key={`${s.section.id}|${s.targetRole}`}><td>{s.section.code}</td><td>{userById(db, s.section.facultyId)?.name}</td><td>{evaluateeRoleName(db, s.targetRole)}</td><td><div className="meter-row"><Meter value={s.rate} mark={s.required ? s.needed / s.required : 0} /><span>{s.responded}/{s.required} <span className="muted">(needs {s.needed})</span></span></div></td><td>{pct(s.rate)}</td>
               <td>{s.valid ? <Badge kind="completed">counted</Badge> : <Badge kind="overdue">excluded</Badge>}</td><td>{fmt(s.score)}</td></tr>
           ))}</tbody>
         </table>
@@ -633,43 +592,34 @@ export function DeptResults() {
   const args = useNavArgs();
   const [pidSel, setPid] = useState(args.periodId || periods[periods.length - 1]?.id);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
-<<<<<<< HEAD
-  const [tid, setTid] = useState('');
-  const people = useMemo(() => (pid ? computeAll(db, pid).filter((r) => r.dept === user.dept && r.targetId !== user.id) : []), [db, pid, user]);
-  const requests = db.requests.filter((r) => r.headId === user.id);
-  const selected = tid || '';
-  const tabs = [['summary', 'Department summary'], ['people', 'Individual results'], ['plans', 'Development plans'], ...(requests.length ? [['requests', `Released on request (${requests.length})`]] : [])];
-  const [tab, setTab] = useTab(tabs, 'summary');
-=======
   const [resultKey, setResultKey] = useState('');
-  const people = useMemo(() => (pid ? computeAll(db, pid).filter((r) => r.target.dept === user.dept && r.targetId !== user.id) : []), [db, pid, user]);
+  const people = useMemo(() => (pid ? computeAll(db, pid).filter((r) => r.dept === user.dept && r.targetId !== user.id) : []), [db, pid, user]);
   const requests = db.requests.filter((r) => r.headId === user.id);
   const keyOfResult = (r) => `${r.targetId}|${r.type}`;
   const selectedResult = people.find((r) => keyOfResult(r) === resultKey);
   const selected = selectedResult?.targetId || '';
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+  const tabs = [['summary', 'Department summary'], ['people', 'Individual results'], ['plans', 'Development plans'], ...(requests.length ? [['requests', `Released on request (${requests.length})`]] : [])];
+  const [tab, setTab] = useTab(tabs, 'summary');
   useEffect(() => { if (pid) act('logView', { periodId: pid, what: 'department' }); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (pid && selected) act('logView', { periodId: pid, targetId: selected, what: 'individual' }); }, [pid, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!periods.length) return <Card><Empty icon="clock" title="No department results released yet">Department results appear after HR releases a period to faculty.</Empty></Card>;
   return (
     <>
-      <div className="row between no-print"><Tabs tabs={tabs} value={tab} onChange={setTab} />{tab !== 'requests' && <PeriodPicker periods={periods} value={pid} onChange={(v) => { setPid(v); setTid(''); }} />}</div>
+      <div className="row between no-print"><Tabs tabs={tabs} value={tab} onChange={setTab} />{tab !== 'requests' && <PeriodPicker periods={periods} value={pid} onChange={(v) => { setPid(v); setResultKey(''); }} />}</div>
       {tab === 'requests' && (
         <Card title="Results released to you on request">
           <p className="muted">These results were requested by another office and released to you, as HRMC policy requires. Any further release is your responsibility.</p>
           <table><thead><tr><th>When</th><th>Results of</th><th>Period</th><th>Requested by</th><th /></tr></thead>
             <tbody>{requests.map((r) => <tr key={r.id}><td>{new Date(r.at).toLocaleDateString()}</td><td>{userById(db, r.targetId)?.name}</td><td>{db.periods.find((p) => p.id === r.periodId)?.name}</td><td>{r.office}</td>
-<<<<<<< HEAD
-              <td><button className="ghost" onClick={() => { setPid(r.periodId); setTid(r.targetId); setTab('people'); }}>Open</button></td></tr>)}</tbody></table>
+              <td><button className="ghost" onClick={() => {
+                setPid(r.periodId);
+                const match = computeAll(db, r.periodId).find((x) => x.targetId === r.targetId);
+                if (match) setResultKey(keyOfResult(match));
+                setTab('people');
+              }}>Open</button></td></tr>)}</tbody></table>
         </Card>
       )}
       {tab === 'summary' && <Card title={`Department summary · ${deptName(db, user.dept)}`} actions={<PrintButton />}>
-=======
-              <td><button className="ghost" onClick={() => { setPid(r.periodId); const match = computeAll(db, r.periodId).find((x) => x.targetId === r.targetId); if (match) setResultKey(keyOfResult(match)); }}>Open</button></td></tr>)}</tbody></table>
-        </Card>
-      )}
-      <Card title={`Department summary · ${deptName(db, user.dept)}`} actions={<><PeriodPicker periods={periods} value={pid} onChange={(v) => { setPid(v); setResultKey(''); }} /><PrintButton /></>}>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
         <DeptSummary db={db} periodId={pid} dept={user.dept} />
       </Card>}
       {tab === 'plans' && <FollowUp periodId={pid} dept={user.dept} />}
@@ -677,21 +627,12 @@ export function DeptResults() {
         <table>
           <thead><tr><th>Name</th><th>Type</th><th>Final score</th><th>Status</th></tr></thead>
           <tbody>{people.map((r) => (
-<<<<<<< HEAD
-            <tr key={r.targetId}><td><button className="link" onClick={() => setTid(r.targetId)}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td>
+            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => setResultKey(keyOfResult(r))}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td>
               <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td><td>{STATUS_TEXT[r.status]}</td></tr>
           ))}</tbody>
         </table>
-        {selected && people.some((r) => r.targetId === selected) && <ResultCard res={computeTarget(db, pid, selected)} db={db} periodId={pid} />}
-      </Card>}
-=======
-            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => setResultKey(keyOfResult(r))}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / 4} tone="brand" /><b>{fmt(r.final)}</b></div></td><td>{STATUS_TEXT[r.status]}</td></tr>
-          ))}</tbody>
-        </table>
         {selectedResult && <ResultCard res={computeTarget(db, pid, selected, { targetType: selectedResult.type })} db={db} periodId={pid} />}
-      </Card>
->>>>>>> 3967e100e28dcaae36396b2a951e8897c6e5f28e
+      </Card>}
     </>
   );
 }
