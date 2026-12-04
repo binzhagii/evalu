@@ -35,18 +35,62 @@ const COLUMNS = {
   studentId: /^(student|id)( id)?( no\.?| number)$|^student id$/, studentName: /^(student('?s)? )?name$/, studentLogin: /^student('?s)?( ub)?( email)?$/,
   type: /^(class |section )?type( of class)?$/, studentDept: /^student('?s)? (department|school|dept\.?|college)$/,
 };
-/** Which column is which: by the header, or the fixed order of the example file when there is none. */
+/** What each column is called on the Check file result, and why HR needs it. */
+export const CLASS_FIELDS = {
+  section: { label: 'Section code', needed: true }, subjectCode: { label: 'Subject code' }, subject: { label: 'Subject', needed: true },
+  teacherName: { label: 'Teacher name', why: 'needed only for teachers who have no account yet' }, teacher: { label: 'Teacher email', needed: true, why: 'tells evalU who is evaluated' },
+  studentId: { label: 'Student ID', why: 'needed only for students who have no account yet' }, studentName: { label: 'Student name', why: 'needed only for students who have no account yet' },
+  studentLogin: { label: 'Student UB email', why: 'tells evalU who answers the evaluation' }, type: { label: 'Type of class' }, studentDept: { label: 'Student department' },
+};
+const FIXED_ORDER = { 7: ['section', 'subject', 'teacherName', 'teacher', 'studentId', 'studentName', 'studentLogin'], 6: ['section', 'subject', 'teacher', 'studentId', 'studentName', 'studentLogin'], 4: ['section', 'subject', 'teacher', 'studentLogin'] };
+const fixedFor = (n) => FIXED_ORDER[n >= 7 ? 7 : n === 6 ? 6 : 4];
+/**
+ * Which column is which. A first row with column titles is read by its titles, in any order. A first row with an email
+ * in it is data: the file has no titles and is read in the order of the example file. Titles that are not recognised
+ * are never guessed by position: the check stops and says which needed columns it could not find.
+ * columns: [{ title, field }] (field null = not used); missing: needed fields not found; stop: nothing can be read.
+ */
 function classColumns(rows) {
-  const head = rows[0]?.cells.map((c) => c.toLowerCase().replace(/\s+/g, ' ').trim()) || [];
-  if (/section|subject|student/.test(head[0] || '') || head.includes('subject')) {
-    const at = {};
-    head.forEach((h, i) => { const k = Object.keys(COLUMNS).find((c) => !(c in at) && COLUMNS[c].test(h)); if (k) at[k] = i; });
-    if (['section', 'subject', 'teacher'].every((k) => k in at)) return { at: () => at, rows: rows.slice(1), types: 'type' in at };
-    if (/section/.test(head[0])) rows = rows.slice(1);
+  const first = rows[0]?.cells || [];
+  const head = first.map((c) => c.toLowerCase().replace(/\s+/g, ' ').trim());
+  const at = {};
+  head.forEach((h, i) => { const k = Object.keys(COLUMNS).find((c) => !(c in at) && COLUMNS[c].test(h)); if (k) at[k] = i; });
+  const titled = Object.keys(at).length > 0 || !first.some((c) => c.includes('@'));
+  if (titled) {
+    const columns = first.map((title, i) => ({ title, field: Object.keys(at).find((k) => at[k] === i) || null }));
+    const missing = Object.keys(CLASS_FIELDS).filter((k) => CLASS_FIELDS[k].needed && !(k in at));
+    return { at: () => at, rows: rows.slice(1), columns, missing, titled: true, stop: missing.length > 0 };
   }
-  const fixed = { 7: ['section', 'subject', 'teacherName', 'teacher', 'studentId', 'studentName', 'studentLogin'], 6: ['section', 'subject', 'teacher', 'studentId', 'studentName', 'studentLogin'], 4: ['section', 'subject', 'teacher', 'studentLogin'] };
-  const by = Object.fromEntries(Object.entries(fixed).map(([n, list]) => [n, Object.fromEntries(list.map((k, i) => [k, i]))]));
-  return { at: (cells) => (cells.length >= 7 ? by[7] : cells.length === 6 ? by[6] : by[4]), rows };
+  const n = Math.max(...rows.map((r) => r.cells.length)), order = fixedFor(n);
+  const columns = Array.from({ length: n }, (_, i) => ({ title: `Column ${i + 1}`, field: order[i] || null }));
+  const by = Object.fromEntries(Object.entries(FIXED_ORDER).map(([k, list]) => [k, Object.fromEntries(list.map((f, i) => [f, i]))]));
+  return { at: (cells) => (cells.length >= 7 ? by[7] : cells.length === 6 ? by[6] : by[4]), rows, columns, missing: [], titled: false, stop: false };
+}
+/**
+ * The same problem on many rows, once: "Rows 2-13 (12 rows): ..." with the values it was about.
+ * list: [{ line, field, text, value }] where text has {v} for the value.
+ */
+export function groupProblems(list) {
+  const groups = new Map();
+  for (const e of list) {
+    const k = `${e.field}|${e.text}`, g = groups.get(k) || { field: e.field, text: e.text, lines: [], values: [] };
+    g.lines.push(e.line);
+    if (e.value != null && !g.values.includes(e.value)) g.values.push(e.value);
+    groups.set(k, g);
+  }
+  return [...groups.values()].sort((a, b) => b.lines.length - a.lines.length).map((g) => ({ field: g.field, count: g.lines.length, rows: rowRanges(g.lines),
+    text: g.text.replace('{v}', g.values.length ? `${g.values.slice(0, 3).map((v) => `"${v}"`).join(', ')}${g.values.length > 3 ? ` and ${g.values.length - 3} more` : ''}` : '') }));
+}
+/** [2,3,4,7,9,10] → "2-4, 7, 9-10" */
+function rowRanges(lines) {
+  const xs = [...new Set(lines)].sort((a, b) => a - b), out = [];
+  for (let i = 0; i < xs.length; i++) {
+    let j = i;
+    while (j + 1 < xs.length && xs[j + 1] === xs[j] + 1) j++;
+    out.push(j > i ? `${xs[i]}–${xs[j]}` : `${xs[i]}`);
+    i = j;
+  }
+  return out.length > 12 ? `${out.slice(0, 12).join(', ')} …` : out.join(', ');
 }
 const plain = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** "Lab", "Laboratory class", "Lecture", "clin-pt"… → the class type ('' = lecture), or null when it is not one. */
@@ -75,7 +119,7 @@ const findDept = (db, v) => { const s = plain(v); return s ? db.departments.find
  */
 export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, replace = [] }) {
   const excluded = exemptPattern(exemptWords(db));
-  const errors = [], warnings = [], fresh = [], freshTeachers = [];
+  const errors = [], problems = [], warnings = [], fresh = [], freshTeachers = [];
   const unknownDept = new Map(); // new student -> their classes in the file
   const corrected = new Set(), differs = new Set();
   const seen = new Map(); // class + student -> first row
@@ -90,29 +134,35 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
   const key = (s) => [plain(s.code), plain(s.subject), s.facultyId, s.classType || ''].join('|');
   for (const s of db.sections) if ((s.term || null) === (term || null)) classes.set(key(s), s);
 
-  const { at, rows } = classColumns(parseCsv(csv));
+  const read = classColumns(parseCsv(csv));
+  const { at } = read, rows = read.stop ? [] : read.rows; // titles not recognised: nothing is guessed
   for (const { line, cells } of rows) {
     const col = at(cells), get = (k) => (col[k] == null ? '' : cells[col[k]] || '');
-    const bad = (msg) => { errors.push(`Row ${line}: ${msg}`); };
+    // field: the column the problem is in; text: {v} is the value it is about (grouped on the Check file result)
+    const bad = (field, text, value) => { problems.push({ line, field, text, value }); errors.push(`Row ${line}: ${value == null ? text : text.replace('{v}', `"${value}"`)}`); };
+    const comma = cells.length > 8 ? ' If names have a comma, put them in quotes: "Dela Cruz, Juan".' : '';
     const code = get('section'), fac = get('teacher');
     const subject = [get('subjectCode'), get('subject')].filter(Boolean).join(' – ');
-    if (!code || !subject || !fac) { bad('needs section code, subject and teacher email.'); continue; }
-    if (code.length > 40 || subject.length > 120) { bad('the section code or subject is too long.'); continue; }
+    const empty = ['section', 'subject', 'teacher'].filter((k) => !(k === 'subject' ? subject : get(k)));
+    if (empty.length) { bad(empty[0], `has no ${empty.map((k) => CLASS_FIELDS[k].label.toLowerCase()).join(', ')}.`); continue; }
+    if (code.length > 40) { bad('section', 'the section code is too long.'); continue; }
+    if (subject.length > 120) { bad('subject', 'the subject is too long.'); continue; }
     const type = get('type') ? readClassType(get('type')) : '';
-    if (type == null) { bad(`"${get('type')}" is not a type of class (Lecture, Laboratory, Skills laboratory, or a clinical type).`); continue; }
+    if (type == null) { bad('type', '{v} is not a type of class (Lecture, Laboratory, Skills laboratory, or a clinical type).', get('type')); continue; }
 
     let f = login(fac);
     const tname = get('teacherName');
     if (!f && tname) {
       // a new teacher: a Faculty account in the department of this list
       const temail = fac.toLowerCase(), uname = temail.split('@')[0];
-      if (!listDept) { bad(`choose the department of this list so the teacher ${tname} can be created.`); continue; }
-      if (!isInstitutionalEmail(temail)) { bad(`"${fac}" is not an official UB email.${cells.length > 8 ? ' If names have a comma, put them in quotes: "Dela Cruz, Juan".' : ''}`); continue; }
-      if (!USERNAME.test(uname) || login(uname)) { bad(`can't make a username from "${fac}". Create this teacher under People & sign-in.`); continue; }
+      if (!listDept) { bad('teacher', 'choose the department of this list so new teachers ({v}) can be created.', tname); continue; }
+      if (!isInstitutionalEmail(temail)) { bad('teacher', `{v} is not an official UB email.${comma}`, fac); continue; }
+      if (!USERNAME.test(uname) || login(uname)) { bad('teacher', "can't make a username from {v}. Create this teacher under People & sign-in.", fac); continue; }
       f = { id: uid('u'), username: uname, email: temail, name: tname.slice(0, 100), role: 'TP', position: 'faculty', dept: listDept.id, passwordHash: null, active: true, mustChangePassword: true };
       addPerson(f); freshTeachers.push(f);
     }
-    if (!isTeacher(f)) { bad(`"${fac}" is not a faculty or Clinical Instructor account. Add the teacher's name to the row (7 columns) or create the teacher under People & sign-in.`); continue; }
+    if (!f) { bad('teacher', "{v} has no account in evalU. Add a teacher name column so the account is created, or create the teacher under People & sign-in.", fac); continue; }
+    if (!isTeacher(f)) { bad('teacher', '{v} is not a faculty or Clinical Instructor account.', fac); continue; }
     const want = { code, subject, facultyId: f.id, classType: type };
     // a row without a type belongs to the class already there, whatever type HR gave it
     let s = classes.get(key(want)) || (!get('type') && [...classes.values()].find((x) => plain(x.code) === plain(code) && plain(x.subject) === plain(subject) && x.facultyId === f.id));
@@ -122,19 +172,19 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
     if (sid || sname) {
       st = login(semail) || login(sid);
       if (!st) {
-        if (!USERNAME.test(sid)) { bad(`student ID "${get('studentId')}" must be 3–32 letters or numbers.`); continue; }
-        if (!sname || sname.length > 100) { bad("needs the student's name."); continue; }
-        if (!isInstitutionalEmail(semail)) { bad(`"${get('studentLogin')}" is not an official UB email.${cells.length > 8 ? ' If names have a comma, put them in quotes: "Dela Cruz, Juan".' : ''}`); continue; }
+        if (!USERNAME.test(sid)) { bad('studentId', 'the student ID {v} must be 3–32 letters or numbers.', get('studentId')); continue; }
+        if (!sname || sname.length > 100) { bad('studentName', "has no student name (needed for a new student's account)."); continue; }
+        if (!isInstitutionalEmail(semail)) { bad('studentLogin', `{v} is not an official UB email.${comma}`, get('studentLogin')); continue; }
         const d = get('studentDept') ? findDept(db, get('studentDept')) : null;
-        if (get('studentDept') && (!d || d.kind === 'office')) { bad(`"${get('studentDept')}" is not a department.`); continue; }
+        if (get('studentDept') && (!d || d.kind === 'office')) { bad('studentDept', '{v} is not a department.', get('studentDept')); continue; }
         if (!d) isGuess = true;
         st = { id: uid('u'), username: sid, email: semail, name: sname, role: 'ST', position: 'student', dept: (d || db.departments.find((x) => x.id === f.dept)).id, passwordHash: null, active: true, mustChangePassword: true };
       }
     } else if (semail) {
       st = login(semail);
-      if (!st) { bad(`"${get('studentLogin')}" has no account. Add the student ID, name and UB email to the row so the account is created.`); continue; }
+      if (!st) { bad('studentLogin', '{v} has no account. Add student ID and student name columns so the account is created.', get('studentLogin')); continue; }
     }
-    if (st && st.role !== 'ST') { bad(`${st.name} is not a student account.`); continue; }
+    if (st && st.role !== 'ST') { bad('studentLogin', '{v} is not a student account.', st.name); continue; }
     if (!s) {
       s = { id: uid('sec'), code, subject, facultyId: f.id, dept: f.dept, studentIds: [], ...(term && { term }), ...(type && { classType: type }) };
       s.exempt = saysExempt(s, excluded);
@@ -197,7 +247,14 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
   }
   notInFile = notInFile.filter((s) => !teacherChanges.some((x) => x.id === s.id));
   const notEvaluated = filed.filter((s) => isExemptSection(s));
-  return { rows: rows.length, created, enrolled, duplicates, existingStudents, errors, warnings, fresh, freshTeachers, dropped, notInFile, teacherChanges, notEvaluated, corrected: corrected.size,
+  const columns = read.columns.map((c) => ({ ...c, label: c.field ? CLASS_FIELDS[c.field].label : null, problems: c.field ? problems.filter((e) => e.field === c.field).length : 0 }));
+  const found = new Set(columns.map((c) => c.field));
+  const fileCheck = { titled: read.titled, stop: read.stop, columns,
+    missing: read.missing.map((k) => ({ field: k, label: CLASS_FIELDS[k].label, why: CLASS_FIELDS[k].why || '' })),
+    // not needed for every file, but good to know
+    notInFile: ['teacherName', 'studentId', 'studentName', 'studentLogin'].filter((k) => !found.has(k) && !read.stop).map((k) => ({ field: k, label: CLASS_FIELDS[k].label, why: CLASS_FIELDS[k].why || '' })),
+    problems: groupProblems(problems) };
+  return { rows: read.rows.length, fileCheck, created, enrolled, duplicates, existingStudents, errors, warnings, fresh, freshTeachers, dropped, notInFile, teacherChanges, notEvaluated, corrected: corrected.size,
     guessed: [...guessed.values()].map((x) => ({ ...x, students: x.students.size })), guessedCount: unknownDept.size };
 }
 

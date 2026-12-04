@@ -13,7 +13,7 @@ const classTypesFor = (teacher) => (teacher?.position === 'ci'
   : Object.entries(CLASS_TYPES).filter(([k]) => k !== 'skills'));
 import { QrButton } from './ClassQr';
 import { csvCell } from '../lib/csv';
-import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge } from '../ui';
+import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge, Icon } from '../ui';
 
 const scopeText = (db, p) => (p.depts?.length ? p.depts.map((d) => deptName(db, d)).join(', ') : 'All departments');
 
@@ -282,6 +282,35 @@ SIT-101A,Web Development,Juan Dela Cruz,jdelacruz@ubaguio.edu,20260005,Ella Baut
 SIT-102B,Database Systems,Juan Dela Cruz,jdelacruz@ubaguio.edu,20260001,Ana Reyes,20260001@s.ubaguio.edu
 SIT-102B,Database Systems,Juan Dela Cruz,jdelacruz@ubaguio.edu,20260002,Ben Santos,20260002@s.ubaguio.edu
 SIT-102B,Database Systems,Juan Dela Cruz,jdelacruz@ubaguio.edu,20260006,Felix Garcia,20260006@s.ubaguio.edu`;
+/** The same problem on many rows, once: "Rows 2–13 (12 rows): ..." */
+function Problems({ list }) {
+  if (!list.length) return null;
+  return <ul className="file-problems">{list.map((p, i) => <li key={i}><b>{p.count === 1 ? `Row ${p.rows}` : `Rows ${p.rows}`}</b>{p.count > 1 ? ` (${p.count} rows)` : ''}: {p.text}</li>)}</ul>;
+}
+
+/** Check file: every column of the file and what it is read as, the needed columns it lacks, and the problems grouped. */
+function FileCheck({ fc }) {
+  if (!fc) return null;
+  return (
+    <div className="file-check">
+      {fc.stop && <p><b>evalU can't read this file yet.</b> These needed columns were not found: {fc.missing.map((m, i) => <span key={m.field}>{i ? ', ' : ''}<b>{m.label}</b>{m.why ? ` (${m.why})` : ''}</span>)}. Rename those column titles in the file, for example to <code>section code</code> or <code>teacher email</code>, then check it again. Nothing was read or saved.</p>}
+      <b>Columns in your file</b>{!fc.titled && <span className="muted"> · the file has no column titles, so the columns are read in the order of the example file</span>}
+      <ul className="file-cols">
+        {fc.columns.map((c, i) => (
+          <li key={i} className={!c.field ? 'unused' : c.problems ? 'bad' : 'good'}>
+            <Icon name={!c.field ? 'minus' : c.problems ? 'alert' : 'check'} size={14} />
+            <span><b>{c.title || `Column ${i + 1}`}</b> → {c.label || <span className="muted">not used (ignored)</span>}</span>
+            {c.field && !fc.stop && <span className={c.problems ? 'warn-text' : 'muted'}>{c.problems ? plural(c.problems, 'row') + ' with a problem' : 'no problems'}</span>}
+          </li>
+        ))}
+        {fc.missing.map((m) => <li key={m.field} className="bad"><Icon name="alert" size={14} /><span><b>Missing:</b> {m.label}</span><span className="warn-text">{m.why || 'needed'}</span></li>)}
+      </ul>
+      {fc.notInFile?.length > 0 && <p className="small muted">Not in the file: {fc.notInFile.map((m) => `${m.label} (${m.why})`).join('; ')}.</p>}
+      {fc.problems.length > 0 && <><b>Problems</b><Problems list={fc.problems} /></>}
+    </div>
+  );
+}
+
 /** New students of a list without a "student department": which department would they get? HR can choose another, per section. */
 function NewStudentDepts({ out, deptOf, setDeptOf }) {
   const { db } = useApp();
@@ -475,24 +504,25 @@ export function Classes() {
         <div className="row">
           {/* step 1: check the file (nothing is saved); step 2: import */}
           <button className="ghost" disabled={busy || !csv.trim() || !listDept} title={listDept ? '' : 'Choose the department first'} onClick={async () => { setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, preview: true }); setBusy(false); setDeptOf({}); setBoth({}); if (r) setOut(r); }}>1. Check file</button>
-          <button disabled={busy || !csv.trim() || !listDept || !out?.preview || term === '__none'} title={out?.preview ? '' : 'Check the file first'} onClick={async () => { if (out.errorCount && !(await ask('Import with problem rows?', `${out.errorCount} row(s) have a problem and will be skipped. The other rows are imported.`, { ok: 'Import the good rows' }))) return; setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, drop, deptOf, replace: (out.teacherChanges || []).filter(isReplaced).map((x) => x.id) }); setBusy(false); setBoth({}); setDrop(false); setDeptOf({}); if (r) { setOut(r); if (!r.errorCount) setCsv(''); } }}>{busy ? 'Working… (big lists can take a minute)' : '2. Import class list'}</button>
+          <button disabled={busy || !csv.trim() || !listDept || !out?.preview || out.fileCheck?.stop || term === '__none'} title={out?.fileCheck?.stop ? 'Some needed columns are missing' : out?.preview ? '' : 'Check the file first'} onClick={async () => { if (out.errorCount && !(await ask('Import with problem rows?', `${out.errorCount} row(s) have a problem and will be skipped. The other rows are imported.`, { ok: 'Import the good rows' }))) return; setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, drop, deptOf, replace: (out.teacherChanges || []).filter(isReplaced).map((x) => x.id) }); setBusy(false); setBoth({}); setDrop(false); setDeptOf({}); if (r) { setOut(r); if (!r.errorCount) setCsv(''); } }}>{busy ? 'Working… (big lists can take a minute)' : '2. Import class list'}</button>
           {csv.trim() && <span className="muted">{csv.trim().split(/\r?\n/).filter((l) => l.trim() && !/^\s*section/i.test(l)).length} row(s) in the file</span>}</div>
         {out?.preview && (
-          <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}>
-            <b>Check result (nothing saved yet):</b> {out.rows} row(s) read. Importing would create <b>{out.created} class(es)</b>, <b>{out.accounts} new student account(s)</b>{out.teachers ? <>, <b>{out.teachers} new teacher account(s)</b></> : ''}, add <b>{out.enrolled} enrolment(s)</b> and use <b>{out.existingStudents}</b> student(s) who already have an account.
+          <div className={`note ${out.errorCount || out.fileCheck?.stop ? 'warn' : 'ok'}`}>
+            <FileCheck fc={out.fileCheck} />
+            {!out.fileCheck?.stop && <><b>Check result (nothing saved yet):</b> {out.rows} row(s) read. Importing would create <b>{out.created} class(es)</b>, <b>{out.accounts} new student account(s)</b>{out.teachers ? <>, <b>{out.teachers} new teacher account(s)</b></> : ''}, add <b>{out.enrolled} enrolment(s)</b> and use <b>{out.existingStudents}</b> student(s) who already have an account.
             {out.duplicates > 0 && <> <b>{out.duplicates} duplicate row(s)</b> are counted once.</>}
-            {out.errorCount > 0 ? <> <b>{out.errorCount} row(s) have a problem</b> and would be skipped:</> : ' No problems found.'}
-            {(out.errors.length > 0 || out.warnings?.length > 0) && <ul>{out.errors.map((e, i) => <li key={'e' + i}>{e}</li>)}{out.warnings.map((w, i) => <li key={'w' + i} className="muted">{w}</li>)}</ul>}
+            {out.errorCount > 0 ? <> <b>{plural(out.errorCount, 'row')} with a problem</b> would be skipped (see Problems above).</> : ' No problems found.'}</>}
+            {out.warnings?.some((w) => !/duplicate of row/.test(w)) && <ul>{out.warnings.filter((w) => !/duplicate of row/.test(w)).map((w, i) => <li key={'w' + i} className="muted">{w}</li>)}</ul>}
             {out.droppedCount > 0 && <div><label className="inline"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} /> <b>Remove the {plural(out.droppedCount, 'student')} who {out.droppedCount === 1 ? 'is' : 'are'} not on this list any more</b> (dropped). Their answers, if any, are kept.</label><details className="source"><summary>Show who</summary><ul>{out.dropped.map((d) => <li key={d}>{d}</li>)}</ul></details></div>}
             {out.corrected > 0 && <div><b>{plural(out.corrected, 'student')}</b> who had their teacher's department would get the one in this file.</div>}
             {out.teacherChanges?.length > 0 && <TeacherChanges list={out.teacherChanges} isReplaced={isReplaced} onChange={(id, v) => setBoth({ ...both, [id]: v })} />}
             {out.guessedCount > 0 && <NewStudentDepts key={csv} out={out} deptOf={deptOf} setDeptOf={setDeptOf} />}
-            {out.notInFile?.length > 0 && <div className="small muted">Classes of this department that are not in the file (nothing happens to them): {out.notInFile.join('; ')}</div>}
+            {out.notInFile?.length > 0 && !out.fileCheck?.stop && <div className="small muted">Classes of this department that are not in the file (nothing happens to them): {out.notInFile.join('; ')}</div>}
             {out.notEvaluatedCount > 0 && <div><b>{plural(out.notEvaluatedCount, 'class', 'classes')} in this file would not be evaluated</b> (internship, practicum, field trip…): {out.notEvaluated.join('; ')}. <span className="muted">After importing you can change this under Not evaluated.</span></div>}
             {out.newClasses?.length > 0 && <div className="small muted">New classes: {out.newClasses.join('; ')}</div>}
           </div>
         )}
-        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' New students sign in with their UB email and their student ID as the password; new teachers with their UB email and the part before the @.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {out.errorCount} row(s) skipped:<ul>{out.errors.map((e, i) => <li key={i}>{e}</li>)}</ul></>}</div>}
+        {out && !out.preview && <div className={`note ${out.errorCount ? 'warn' : 'ok'}`}><b>Imported.</b> {out.created} class section(s) created, <b>{out.teachers || 0} teacher account(s)</b> and <b>{out.accounts || 0} student account(s) created</b>, {out.enrolled} enrolment(s) added{out.duplicates ? `, ${out.duplicates} duplicate row(s) counted once` : ''}.{(out.accounts > 0 || out.teachers > 0) && ' New students sign in with their UB email and their student ID as the password; new teachers with their UB email and the part before the @.'}{out.corrected > 0 && <> The department of {plural(out.corrected, 'student')} was corrected.</>}{out.replaced > 0 && <> <b>{plural(out.replaced, 'teacher')} replaced</b>: {plural(out.removedOld, 'unanswered evaluation')} of the earlier teacher removed.</>}{out.evaluations && <> <b>{out.evaluations.added} evaluation(s) created</b>{out.evaluations.removed ? <> and {out.evaluations.removed} removed</> : ''} by themselves.</>}{out.errorCount > 0 && <> {plural(out.errorCount, 'row')} skipped:<Problems list={out.fileCheck?.problems || []} /></>}</div>}
       </Card>}
       {tab === 'classes' && <Card title={`Classes of ${term === '__none' ? 'no semester' : termLabel(term)} (${listed.length}${listed.length !== ofTerm.length ? ` of ${ofTerm.length}` : ''})`} actions={<><button disabled={term === '__none'} onClick={() => { setMsg(''); setAdding(true); }}>+ Add a class</button><QrButton sections={listed.filter((x) => !isExemptSection(x) && !x.replaced)} label="QR codes for these classes" /></>}>
         <div className="row">

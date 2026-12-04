@@ -81,11 +81,9 @@ try {
   const stuId = sql.prepare("SELECT k.evaluator_id id FROM tasks k JOIN periods p ON p.id = k.period_id LEFT JOIN responses r ON r.task_id = k.id WHERE k.evaluator_group = 'ST' AND p.status = 'open' AND r.task_id IS NULL GROUP BY k.evaluator_id HAVING count(*) >= 1 LIMIT 1").get().id;
   const stu = await login(sql.prepare('SELECT username FROM users WHERE id = ?').get(stuId).username);
   const mineOpen = async () => { const d = (await call('/api/data', { cookie: stu })).data; const me = stuId; return { d, me, open: d.tasks.filter((t) => t.evaluatorId === me && t.group === 'ST' && d.periods.find((p) => p.id === t.periodId)?.status === 'open') }; };
-  await tc('TC-164', 'FR12 class count', 'A student opens evalU: each of their classes in an open period has its count (answered, class size, needed); no student names or other answers come with it', { everyClass: true, matches: true, noNames: true }, async () => {
+  await tc('TC-164', 'Evaluator view', 'A student opens evalU: they get their own evaluations to answer, but no class counts (how many answered, how many are needed); no student names or other answers', { hasTasks: true, noClassCounts: true, noNames: true }, async () => {
     const { d, open } = await mineOpen();
-    const cp = d.classProgress || {};
-    const matches = open.every((t) => { const c = cp[`${t.periodId}|${t.sectionId}|${t.targetType}`]; const n = sql.prepare("SELECT count(*) n FROM tasks k JOIN responses r ON r.task_id = k.id WHERE k.period_id = ? AND k.section_id = ? AND k.evaluator_group = 'ST'").get(t.periodId, t.sectionId).n; return c && c.answered === n && c.size >= n && c.needed > 0; });
-    return { everyClass: open.length > 0 && open.every((t) => cp[`${t.periodId}|${t.sectionId}|${t.targetType}`]), matches, noNames: !d.users.some((u) => u.role === 'ST' && u.id !== stuId) && !d.tasks.some((t) => t.evaluatorId && t.evaluatorId !== stuId) };
+    return { hasTasks: open.length > 0, noClassCounts: !('classProgress' in d), noNames: !d.users.some((u) => u.role === 'ST' && u.id !== stuId) && !d.tasks.some((t) => t.evaluatorId && t.evaluatorId !== stuId) };
   });
   await tc('TC-165', 'Autosave', 'A student answers 2 questions: autosave (the same fast save as Finish later); read again; HR saves something else meanwhile; another person\'s evaluation; a rating of 9 on a 1-4 tool; after submitting', { saved: 200, kept: 2, afterOtherSave: 2, other: 403, tooHigh: 400, afterSubmit: 409 }, async () => {
     const { d, open } = await mineOpen();
@@ -1513,6 +1511,26 @@ try {
       teaching: st?.name.replace(' (UB tool)', ''), final: L.computeTarget(x.db, p.id, 'chair_a').final,
 
     };
+  });
+  await tc('TC-172', 'Check file', 'A class list with an extra column and the same non-UB teacher email on 3 rows; a file whose column titles are not recognised (Sec., Instructor Email Address); importing that file anyway', {
+    columns: 8, unused: ['Remarks'], teacherProblems: 3, grouped: '3 rows: 2–4', stop: true, missing: ['Section code', 'Teacher email'], guessed: 0, refused: true, nothingSaved: true }, async () => {
+    const x = lab();
+    const head = 'section code,subject,teacher name,teacher email,student ID,student name,student UB email,Remarks';
+    const row = (i, mail) => `IT-9A,Web Development,Juan Dela Cruz,${mail},2026900${i},Student ${i},2026900${i}@s.ubaguio.edu,ok`;
+    const a = await x.run('importClassList', { dept: 'A', preview: true, csv: [head, ...[1, 2, 3].map((i) => row(i, 'jdc@gmail.com')), row(4, 'jdc@ubaguio.edu')].join('\n') });
+    const fc = a.fileCheck, g = fc.problems[0];
+    const before = { s: x.db.sections.length, u: x.db.users.length };
+    const odd = 'Sec.,Course Title,Instructor Email Address,Stud No,Learner\nIT-1,Web,teacher1@ubaguio.edu,20260001,Jeff';
+    const b = await x.run('importClassList', { dept: 'A', preview: true, csv: odd });
+    const c = await x.run('importClassList', { dept: 'A', csv: odd });
+    return { columns: fc.columns.length, unused: fc.columns.filter((k) => !k.field).map((k) => k.title), teacherProblems: fc.columns.find((k) => k.field === 'teacher').problems,
+      grouped: fc.problems.length === 1 ? `${g.count} rows: ${g.rows}` : fc.problems.length, stop: b.fileCheck.stop, missing: b.fileCheck.missing.map((m) => m.label),
+      guessed: b.created + b.teachers + b.accounts, refused: !c.ok, nothingSaved: x.db.sections.length === before.s && x.db.users.length === before.u };
+  });
+  await tc('TC-173', 'Sign-in messages', 'Sign in with an email that has no account, then with an existing username and a wrong password', { unknown: 'No account uses this email or username. Check it, or ask the HRMC office.', wrongPassword: 'Incorrect password.' }, async () => {
+    const u = await call('/api/auth/login', { body: { username: 'nobody.here@ubaguio.edu', password: 'whatever1' } });
+    const w = await call('/api/auth/login', { body: { username: 'fac_a2', password: 'whatever1' } });
+    return { unknown: u.data.error, wrongPassword: w.data.error };
   });
 } finally {
   server.close();
