@@ -1,8 +1,8 @@
 # evalU validation test report
 
-Run: 2026-12-03T14:49:29.160Z · Node v22.22.0 · code version 47fc63a · fresh test database with the sample data
+Run: 2026-12-04T07:43:41.803Z · Node v26.13.0 · code version 1e43642 · fresh test database with the sample data
 
-**Result: 167 of 167 test cases passed.**
+**Result: 168 of 168 test cases passed.**
 
 Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.
 Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;
@@ -46,7 +46,8 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-32 | FR20 audit integrity | Verify the audit log hash chain | intact | intact | PASS |
 | TC-33 | FR20 audit integrity | Someone edits an audit entry directly in the database | tampering detected at that entry | tampering detected at that entry | PASS |
 | TC-34 | Dynamic formula: weights | Same answers, 40/40/20 then 30/50/20 (configuration only) | [4.34,4.36] | [4.34,4.36] | PASS |
-| TC-35 | Dynamic formula: method | Switch from weighted to simple average (S + D + P) / 3 | 4.3 | 4.3 | PASS |
+| TC-35 | Dynamic formula: method | Average the evaluator-group means equally to produce one overall score | 4.3 | 4.3 | PASS |
+| TC-168 | Separate group averages | Compute each evaluator group independently; a missing group does not block the others and no overall score is returned | {"final":null,"status":"separate","groupResults":{"ST":4.3,"DEAN":null,"CHAIR":4.1},"valid":true} | {"final":null,"status":"separate","groupResults":{"ST":4.3,"DEAN":null,"CHAIR":4.1},"valid":true} | PASS |
 | TC-36 | Dynamic formula: missing group | Dean missing: re-weight / invalidate / count as zero / use the others' average | [4.23,null,2.54,4.22] | [4.23,null,2.54,4.22] | PASS |
 | TC-37 | Dynamic formula: custom expression | Expression 0.3*ST + 0.5*DEAN + 0.2*CHAIR | 4.36 | 4.36 | PASS |
 | TC-38 | Security: no code execution | Expressions with code: process.exit(), constructor(1), ST.constructor, __proto__ | all rejected | all rejected | PASS |
@@ -55,7 +56,7 @@ Part C checks the formula engine and its approval and versions; Part D the comme
 | TC-56 | Formula conditions | Safe IF and comparison operators choose a result from configured score conditions | 4.3 | 4.3 | PASS |
 | TC-57 | Score transformation | Transform a group score before weighted computation | 3.48 | 3.48 | PASS |
 | TC-58 | Formula participation | A formula can count a class at 50% without the legacy plus-one policy | {"valid":true,"score":3.5} | {"valid":true,"score":3.5} | PASS |
-| TC-41 | Formula approval workflow | Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates | ["409","400","403","200","200"] | ["409","400","403","200","200"] | PASS |
+| TC-41 | Formula approval workflow | Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates; retain the selected method | {"workflow":["409","400","403","200","200"],"savedMethod":"AVERAGE"} | {"workflow":["409","400","403","200","200"],"savedMethod":"AVERAGE"} | PASS |
 | TC-42 | Formula versioning | After activating the new formula: a closed period keeps its rating; the open period with answers keeps its formula | {"closedUnchanged":true,"openKept":true} | {"closedUnchanged":true,"openKept":true} | PASS |
 | TC-43 | Formula versioning | A period created after activation uses the new version | new version | new version | PASS |
 | TC-44 | Formula governance | Approved/active formula edited directly; weights page edit of a formula category | ["HTTP 409","HTTP 409"] | ["HTTP 409","HTTP 409"] | PASS |

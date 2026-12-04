@@ -19,6 +19,8 @@ export const formulaNow = (db, tt, dept = null) => {
 function groupsText(db, f) {
   const m = methodOf(f.method, f.methodVersion ?? 1);
   if (!f.components.length) return 'No evaluator group yet';
+  if (m?.separateGroups) return `${f.components.map((c) => groupName(db, c.group)).join(', ')} (separate group averages)`;
+  if (m?.equalShares) return `${f.components.map((c) => groupName(db, c.group)).join(', ')} (equal group means, one overall score)`;
   return m?.usesWeights ? f.components.map((c) => `${groupName(db, c.group)} ${c.weight == null || c.weight === '' ? '(not set)' : `${c.weight}%`}`).join(' · ') : `${f.components.map((c) => groupName(db, c.group)).join(', ')} (${m?.label?.toLowerCase() || 'no method'})`;
 }
 const WORKING = { draft: ['pending', 'Draft not sent'], rejected: ['overdue', 'Returned by VP'], pending: ['info', 'Waiting for VP'], approved: ['completed', 'Approved, not used yet'], scheduled: ['info', 'Starts next period'] };
@@ -30,7 +32,8 @@ const plainHow = (r) => (r.final != null && r.breakdown?.some((b) => b.share && 
 
 /** "Try it": the current formula and the new one side by side, on one example and on a past period. */
 export function TryIt({ db, tt, dept, draft, baseline }) {
-  if (!draft.method || !draft.components.length || !draft.missing) return <div className="fx-try"><h4>Try it</h4><p className="muted">Answer 1 and 2 above, then you can try the formula here.</p></div>;
+  const method = methodOf(draft.method, draft.methodVersion ?? 1);
+  if (!method || !draft.components.length || (!method.separateGroups && !draft.missing)) return <div className="fx-try"><h4>Try it</h4><p className="muted">Answer 1 and 2 above, then you can try the formula here.</p></div>;
   return <TryItReady db={db} tt={tt} dept={dept} draft={draft} baseline={baseline} />;
 }
 function TryItReady({ db, tt, dept, draft, baseline }) {
@@ -43,10 +46,14 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
   const [pid, setPid] = useState(closed.at(-1)?.id || '');
   const [showList, setShowList] = useState(false);
   const people = targetsOf(db, pid).filter((u) => { const who = personIn(db, pid, u); return who.type === tt && (!dept || who.dept === dept); });
-  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id).final, next: computeTarget(db, pid, u.id, { formula: draft }).final }))
-    .filter((r) => r.now != null || r.next != null) : []), [db, pid, draft]); // eslint-disable-line react-hooks/exhaustive-deps
-  const changed = real.filter((r) => r.now !== r.next);
-  const tag = (r) => (r.final == null ? <Badge kind="overdue">no rating</Badge> : null);
+  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id), next: computeTarget(db, pid, u.id, { formula: draft }) }))
+    .filter((r) => r.now.final != null || r.next.final != null || r.now.status === 'separate' || r.next.status === 'separate') : []), [db, pid, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sameResult = (a, b) => JSON.stringify(a.groupResults || a.final) === JSON.stringify(b.groupResults || b.final);
+  const changed = real.filter((r) => !sameResult(r.now, r.next));
+  const tag = (r) => (r.status === 'separate' ? null : r.final == null ? <Badge kind="overdue">no rating</Badge> : null);
+  const display = (r) => r.status === 'separate'
+    ? Object.entries(r.groupResults || {}).map(([g, score]) => `${groupName(db, g)}: ${fmt(score)}`).join(' · ')
+    : fmt(r.final);
   return (
     <div className="fx-try">
       <h4>Try it</h4>
@@ -55,9 +62,9 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
         <label key={g} className="inline">{groupName(db, g)} <input type="number" step="0.01" min="1" max={finalMax(currentPolicy(db))} className="tiny" value={scores[g] ?? ''} placeholder="none" onChange={(e) => setScores({ ...scores, [g]: e.target.value })} /></label>
       ))}</div>
       <div className="fx-compare">
-        <div><span className="muted">Now</span><b>{fmt(now.final)}</b>{tag(now)}<span className="muted small">{plainHow(now)}</span></div>
+        <div><span className="muted">Now</span><b>{display(now)}</b>{tag(now)}<span className="muted small">{plainHow(now)}</span></div>
         <div className="fx-arrow">→</div>
-        <div><span className="muted">With this formula</span><b>{fmt(next.final)}</b>{tag(next)}<span className="muted small">{plainHow(next)}</span></div>
+        <div><span className="muted">With this formula</span><b>{display(next)}</b>{tag(next)}<span className="muted small">{plainHow(next)}</span></div>
       </div>
       {closed.length > 0 && (
         <p>
@@ -70,7 +77,7 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
       {showList && changed.length > 0 && (
         <table>
           <thead><tr><th>Name</th><th>Now</th><th>With this formula</th></tr></thead>
-          <tbody>{changed.map((r) => <tr key={r.u.id}><td>{r.u.name}</td><td>{fmt(r.now)}</td><td><b>{fmt(r.next)}</b></td></tr>)}</tbody>
+          <tbody>{changed.map((r) => <tr key={r.u.id}><td>{r.u.name}</td><td>{display(r.now)}</td><td><b>{display(r.next)}</b></td></tr>)}</tbody>
         </table>
       )}
     </div>
@@ -113,7 +120,7 @@ export function Shares({ f, tt }) {
   const m = methodOf(f.method, f.methodVersion ?? 1);
   return (
     <>
-      <table className="fx-comps"><tbody>{f.components.map((c) => <tr key={c.group}><td><b>{groupName(db, c.group)}</b></td><td>{m?.usesWeights ? (c.weight == null || c.weight === '' ? <Badge kind="overdue">not set</Badge> : <b>{c.weight}%</b>) : ''}</td></tr>)}</tbody></table>
+      <table className="fx-comps"><tbody>{f.components.map((c) => <tr key={c.group}><td><b>{groupName(db, c.group)}</b></td><td>{m?.separateGroups ? <span>Separate result</span> : m?.equalShares ? <span>Equal share of overall result</span> : m?.usesWeights ? (c.weight == null || c.weight === '' ? <Badge kind="overdue">not set</Badge> : <b>{c.weight}%</b>) : m?.usesExpression ? <span>Used by written formula</span> : <span>Included in formula</span>}</td></tr>)}</tbody></table>
       {!f.components.length && <p className="muted">No evaluator group yet, so {TARGET_TYPES[tt]} get no rating.</p>}
     </>
   );
@@ -127,7 +134,7 @@ export function OwnFormulas({ tt, onOpen }) {
   const others = db.departments.filter((x) => x.active !== false && has.has(x.id) && !own.includes(x.id));
   return (
     <Card title="Departments with their own formula">
-      <p className="muted">Every department uses the formula above. Give a department its own only when its percentages are different; from then on it does not follow the others.</p>
+      <p className="muted">Every department uses the formula above. Give a department its own only when its rating rule differs; from then on it does not follow the others.</p>
       {own.length === 0 ? <p>No department has its own formula for {TARGET_TYPES[tt]}.</p> : (
         <table>
           <thead><tr><th>Department</th><th>Who rates them now</th><th>Status</th><th /></tr></thead>
@@ -151,7 +158,7 @@ export function BothLevels({ formula, tt, dept }) {
   const open = (id) => go('forms', { toolId: id });
   return (
     <Card title="Where the rating comes from">
-      <p className="muted">Each evaluator group counts for a percentage of the final rating. Inside its tool, each part counts for a percentage of that group's score.</p>
+      <p className="muted">{m?.separateGroups ? "Each evaluator group's mean is reported independently; the results are not combined. Inside its tool, each part counts for that group's score." : m?.equalShares ? "Each evaluator group's mean counts equally toward one overall rating. Inside its tool, each part counts for that group's score." : m?.usesExpression ? "The written formula determines how evaluator-group means are combined into an overall rating. Inside each tool, its parts determine that group's score." : "Each evaluator group counts for a percentage of the final rating. Inside its tool, each part counts for a percentage of that group's score."}</p>
       {formula.components.map((c) => {
         const tools = db.instruments.filter((i) => i.targetType === tt && i.group === c.group && toolStatus(i) === 'in-use' && i.items.length && (!dept || !i.dept || i.dept === dept));
         // the everyday tool first; tools for one department or one type of class are folded away
@@ -195,6 +202,8 @@ const ADD_STEPS = ['Who will rate?', 'Which tool will they answer?', 'How much d
 export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGroup }) {
   const { db, act } = useApp();
   const used = new Set(base.components.map((c) => c.group));
+  const weighted = !!methodOf(base.method, base.methodVersion ?? 1)?.usesWeights;
+  const steps = weighted ? 3 : 2;
   const choices = (db.evaluatorGroups || []).filter((g) => g.active !== false && !used.has(g.id) && (g.id !== 'ST' || ['COLLEGE_FACULTY', 'BASICED_TEACHER', 'CI'].includes(tt)));
   const [step, setStep] = useState(1);
   const [group, setGroup] = useState(first || '');
@@ -215,7 +224,7 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
   const copies = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length);
   const total = base.components.reduce((a, c) => a + (Number(weights[c.group]) || 0), 0) + (Number(mine) || 0);
   const totalOk = Math.abs(total - 100) < 1e-9;
-  const ok = [!!group, true, totalOk && Number(mine) > 0 && base.components.every((c) => Number(weights[c.group]) > 0)][step - 1];
+  const ok = step === 1 ? !!group : step === 2 ? true : totalOk && Number(mine) > 0 && base.components.every((c) => Number(weights[c.group]) > 0);
   const next = (n) => { setStep(n); window.scrollTo(0, 0); };
   const save = async () => {
     setBusy(true);
@@ -226,7 +235,7 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
   return (
     <>
       <button className="ghost back" onClick={onCancel}>‹ Back to {who}</button>
-      <Card className="fx-add" title={`Add a group to the formula of ${who}`} actions={<span className="muted">Step {step} of 3</span>}>
+      <Card className="fx-add" title={`Add a group to the formula of ${who}`} actions={<span className="muted">Step {step} of {steps}</span>}>
         <h4>{ADD_STEPS[step - 1]}</h4>
         {step === 1 && <>
           <div className="row">
@@ -241,7 +250,8 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
           <p><b>{label}</b> has no tool for {TARGET_TYPES[tt]} yet. It starts as a draft, and you finish it under Evaluation tools.</p>
           <label>Start from<br /><Select value={copyFrom} onChange={setCopyFrom} aria-label="Tool"><option value="">An empty tool</option>{copies.map((i) => <option key={i.id} value={i.id}>A copy of: {toolName(db, i)}{i.variant ? ` (${CLASS_TYPES[i.variant]})` : ''}</option>)}</Select></label>
         </>)}
-        {step === 3 && <>
+        {step === 2 && !weighted && <p className="muted">This rating setting does not assign percentages between evaluator groups. The new group will produce its own result.</p>}
+        {step === 3 && weighted && <>
           <p className="muted">Lower the others to make room for {label}. All of them must total 100%.</p>
           <table className="fx-comps">
             <tbody>
@@ -255,7 +265,7 @@ export function AddGroup({ who, tt, dept, base, first, onDone, onCancel, onNewGr
           <p className="muted small">It is saved as a draft. Ratings change only after a VP approves the formula and you start using it.</p>
         </>}
         <div className="row fx-actions">
-          {step < 3 ? <button disabled={!ok} onClick={() => next(step + 1)}>Next</button> : <button disabled={busy || !ok} onClick={save}><Icon name="check" size={16} /> Add to the formula</button>}
+          {step < steps ? <button disabled={!ok} onClick={() => next(step + 1)}>Next</button> : <button disabled={busy || !ok} onClick={save}><Icon name="check" size={16} /> Add to the formula</button>}
           {step > 1 && <button className="ghost" onClick={() => next(step - 1)}>Back</button>}
           <button className="ghost" onClick={onCancel}>Cancel</button>
         </div>

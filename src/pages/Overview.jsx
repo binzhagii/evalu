@@ -159,6 +159,7 @@ export function VpOverview() {
   if (!periods.length) return <Card><Empty icon="clock" title="No results released to you yet">HR releases results to VPs after a period is closed.</Empty></Card>;
 
   const complete = all.filter(hasFinal);
+  const separateCount = all.filter((r) => r.status === 'separate').length;
   const toApprove = periods.filter((p) => p.releaseStage === 'dir');
   const avg = (list) => (list.length ? list.reduce((a, r) => a + r.final, 0) / list.length : null);
   const secs = db.sections.map((s) => sectionStats(db, pid, s.id)).filter((s) => s.required);
@@ -184,6 +185,7 @@ export function VpOverview() {
         <Stat icon="chart" label="Class sections excluded" value={`${invalid} / ${secs.length}`} sub="not enough students answered" tone={invalid ? 'warn' : ''} />
         <Stat icon="calendar" label="Periods released to you" value={periods.length} />
       </Stats>
+      {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results; no overall score is calculated for them.</p>}
       <Card title="Average final score by department" actions={<><button className="ghost" onClick={() => go('analytics')}>Analytics</button><button onClick={() => go('reports')}>Full reports</button></>}>
         {depts.map(({ d, avg: a, n, total }) => (
           <div key={d.id} className="meter-row big">

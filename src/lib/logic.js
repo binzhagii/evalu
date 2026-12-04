@@ -685,6 +685,8 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
   const missingW = m?.usesWeights ? comps.filter((c) => c.weight == null || c.weight === '').map((c) => c.group) : [];
   const total = m?.usesWeights ? comps.reduce((a, c) => a + (Number(c.weight) || 0), 0) : 100;
   const r = computeFinal(f, Object.fromEntries(Object.entries(groups).map(([g, x]) => [g, x.score])));
+  const groupResults = r.groupResults || null;
+  if (groupResults) for (const [g, score] of Object.entries(groupResults)) groups[g].result = score;
   // margin of error of the final rating (sums of group ratings only: percentages or the same for all)
   let margin = null;
   if (r.final != null && r.breakdown?.some((b) => b.share && b.contribution != null)) {
@@ -697,7 +699,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
     }
   }
   return {
-    targetId, target, type: tt, dept, groups, sections, final: r.final, status: r.status, missing: r.missing, missingW, basis: r.basis, total, margin,
+    targetId, target, type: tt, dept, groups, sections, final: r.final, groupResults, status: r.status, missing: r.missing, missingW, basis: r.basis, total, margin,
     // the whole formula version is kept with the result, so it can be recomputed exactly later
     formula: { id: f.id || null, key: f.key || tt, name: f.name, version: f.version ?? 0, method: f.method, methodVersion: f.methodVersion ?? 1, components: comps.map((c) => ({ group: c.group, weight: c.weight ?? null, aggregation: c.aggregation, transform: c.transform || '' })), expression: f.expression || '', missing: f.missing, minGroups: f.minGroups ?? 1, participation: f.participation || null, effectiveFrom: f.effectiveFrom || '', effectiveUntil: f.effectiveUntil || '', rounding: f.rounding },
     breakdown: r.breakdown, steps: r.steps, how: r.how,
@@ -754,6 +756,7 @@ export function storeResults(db, p) {
       // the formula version with its parameters, and its approval (the starting formula has none)
       formula: { ...r.formula, approvedBy: rec?.meta.approvedBy || null, approvedAt: rec?.meta.approvedAt || null, basis: rec?.meta.basis || null },
       groups: Object.fromEntries(Object.entries(r.groups).map(([g, x]) => [g, { score: x.score, weight: x.weight, responded: x.responded, required: x.required }])),
+      groupResults: r.groupResults,
       breakdown: r.breakdown, computedAt: at,
     } });
   }

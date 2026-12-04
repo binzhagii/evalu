@@ -5,7 +5,7 @@ import {
   GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, needsDept, uid, userById, periodById, targetType, defaultEvaluatorGroups, groupName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
   isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
-  evaluatorGroups, groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, asPercentages, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
+  evaluatorGroups, groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
 } from '../src/lib/logic.js';
 import { HttpError } from './http.js';
@@ -495,7 +495,7 @@ export const actions = {
       if (d && !working) deptHasCategory(db, tt, d);
       if (working && (working.meta.follow || !['draft', 'rejected'].includes(working.status))) fail(`${TARGET_TYPES[tt]} already has a formula on its way (${working.status === 'pending' ? 'waiting for the VP' : 'approved'}). Finish that one first.`, 409);
       const current = activeFormula(db, tt, d);
-      const config = clone(asPercentages(working ? working.config : current ? current.config : defaultFormula(db.rules[tt] || {}, currentPolicy(db))));
+      const config = clone(working ? working.config : current ? current.config : defaultFormula(db.rules[tt] || {}, currentPolicy(db)));
 
       // 1. who rates
       let gid = group;
@@ -523,11 +523,13 @@ export const actions = {
         db.instruments.push(made);
       }
 
-      // 3. the percentages
+      // 3. the group weights, when this formula combines groups into one result
       config.components.push({ group: gid, weight: null, aggregation: gid === 'ST' ? 'SECTION_AVERAGE' : 'AVERAGE' });
-      for (const c of config.components) c.weight = number(weights[c.group], `${groupName(db, c.group)} percentage`, 0.01, 100);
-      const total = config.components.reduce((a, c) => a + c.weight, 0);
-      if (Math.abs(total - 100) > 1e-9) fail(`The percentages add up to ${+total.toFixed(2)}%; they must add up to 100%.`);
+      if (methodOf(config.method, config.methodVersion ?? 1)?.usesWeights) {
+        for (const c of config.components) c.weight = number(weights[c.group], `${groupName(db, c.group)} percentage`, 0.01, 100);
+        const total = config.components.reduce((a, c) => a + c.weight, 0);
+        if (Math.abs(total - 100) > 1e-9) fail(`The percentages add up to ${+total.toFixed(2)}%; they must add up to 100%.`);
+      }
       config.name = `${TARGET_TYPES[tt]}${d ? ` – ${find(db.departments, d, 'Department').name}` : ''}`;
       const r = actions.saveFormulaDraft.run(db, { id: working?.id, targetType: tt, dept: d, config }, user);
       return { ...r, group: gid, name: groupName(db, gid), toolId: made?.id || has.id, toolReady: !made && toolStatus(has) !== 'draft' };
@@ -1359,7 +1361,7 @@ export const actions = {
       const why = text(basis, 'Basis (committee decision or memo)', 300);
       if (why.length < 5) fail('Write the basis, e.g. "Evaluation Tool Committee resolution no. 3, s. 2026".');
       const all = activeFormula(db, tt, null);
-      const config = clone(asPercentages(all ? all.config : defaultFormula(db.rules[tt] || {}, currentPolicy(db)))); // what it would use now, for the VP to see
+      const config = clone(all ? all.config : defaultFormula(db.rules[tt] || {}, currentPolicy(db))); // what it would use now, for the VP to see
       Object.assign(config, { name: `${TARGET_TYPES[tt]} – ${d.name}: follow all departments`, effectiveFrom: '', effectiveUntil: '' });
       const version = Math.max(0, ...db.formulas.filter((f) => f.key === key).map((f) => f.version)) + 1;
       const f = { id: uid('fx'), key, targetType: tt, dept: d.id, version, status: 'pending', config, meta: { follow: true, basis: why, createdBy: user.name, createdAt: new Date().toISOString(), submittedBy: user.name, submittedAt: new Date().toISOString(), log: [] } };

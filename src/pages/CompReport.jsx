@@ -59,6 +59,7 @@ export function CommentText({ c }) {
 /** One Comprehensive Report sheet (COMPREHENSIVE REPORT.pdf). */
 export function CompSheet({ res, period, ctrl, db }) {
   const groups = Object.entries(res.groups);
+  const separate = res.status === 'separate';
   const ntp = isNtp(res.type);
   const pol = policyFor(db, period.id); // the rating bands this period was evaluated under
   const words = bandTable(pol).map(([range, i]) => [range, interpretation([...pol.bands, 1][i], ntp, pol).toUpperCase()]);
@@ -76,12 +77,13 @@ export function CompSheet({ res, period, ctrl, db }) {
         <span><b>School:</b> <u className="comp-school">{schoolOf(db, res)}</u></span>
       </div>
       <table className="comp-table">
-        <thead><tr>{groups.map(([g]) => <th key={g}>{columnFor(res.type, g, db)}</th>)}<th className="comp-final">FINAL RATING</th><th>RATING INTERPRETATION</th></tr></thead>
-        <tbody><tr>{groups.map(([g, x]) => <td key={g}>{two(x.score)}</td>)}<td className="comp-final">{two(res.final)}</td><td>{res.final == null ? 'NO VALID RESULT' : interpretation(res.final, ntp, pol).toUpperCase()}</td></tr></tbody>
+        <thead><tr>{groups.map(([g]) => <th key={g}>{columnFor(res.type, g, db)}</th>)}{!separate && <><th className="comp-final">FINAL RATING</th><th>RATING INTERPRETATION</th></>}</tr></thead>
+        <tbody><tr>{groups.map(([g, x]) => <td key={g}>{two(separate ? res.groupResults?.[g] : x.score)}</td>)}{!separate && <><td className="comp-final">{two(res.final)}</td><td>{res.final == null ? 'NO VALID RESULT' : interpretation(res.final, ntp, pol).toUpperCase()}</td></>}</tr></tbody>
       </table>
       <div className="comp-foot">
         <div>
           <p>This copy is computer generated form, if issued without alteration, this does not require signature.</p>
+          {separate && <p className="comp-note">Each evaluator group's average is shown separately. No overall rating is calculated.</p>}
           {res.status === 'reweighted' && <p className="comp-note">No rating from {res.missing.map((g) => groupName(db, g)).join(', ')}, so the final rating uses the other groups ({res.basis}% of the weight).</p>}
         </div>
         <table className="comp-key">
@@ -246,7 +248,7 @@ export function UbPrints({ periodId }) {
         <PrintButton label={`Print / save as PDF (${pages} ${pages === 1 ? 'sheet' : 'sheets'})`} />
       </div>
       <p className="muted no-print">
-        These follow UB's printed HRMC forms. <b>Comprehensive report</b>: the average from each evaluator group, the final rating and the interpretation (CTRL# follows the A to Z order).
+        These follow UB's printed HRMC forms. <b>Comprehensive report</b>: the average from each evaluator group; weighted formulas also show a final rating and interpretation, while separate-average formulas never combine group results (CTRL# follows the A to Z order).
         {' '}<b>Performance evaluation</b>: one sheet per evaluator group, and per class for students, with the summary by category and the average of every question.
         {' '}<b>Verbatim</b>: the written comments. Only the classes that counted ({ruleWords(policyFor(db, periodId))} answered) are included.
       </p>

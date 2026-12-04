@@ -10,7 +10,7 @@ import { ReleaseSteps } from './Overview';
 import { UbPrints, CommentText, SummarySheet as Sheet, ratingWord as rw, twoDp, UbPacket } from './CompReport';
 import { FollowUp } from './Plans';
 
-export const STATUS_TEXT = { complete: 'Complete', reweighted: 'Complete (a group had no rating)', incomplete: 'No valid result yet', 'weights-missing': 'Weights not set' };
+export const STATUS_TEXT = { complete: 'Complete', reweighted: 'Complete (a group had no rating)', incomplete: 'No valid result yet', 'weights-missing': 'Weights not set', separate: 'Separate evaluator-group results' };
 
 export function visiblePeriods(db, user) {
   return db.periods.filter((p) => canSeeAll(user, p));
@@ -91,6 +91,7 @@ function missingSentence(res, db) {
 
 export function Computation({ res, db }) {
   const f = res.formula || {};
+  const separate = res.status === 'separate';
   // results stored before the whole formula was kept: rebuild the sentence from the breakdown
   const shownF = f.components ? f : { method: f.method, components: res.breakdown?.map((b) => ({ group: b.group, weight: b.weight })) || [], expression: '' };
   const points = res.breakdown?.some((b) => b.share && b.contribution != null); // only sums have "points" per group
@@ -98,7 +99,13 @@ export function Computation({ res, db }) {
     <details className="source computation">
       <summary>How this rating was computed</summary>
       <p><b>{formulaWords(shownF, Object.fromEntries((db.evaluatorGroups || []).map((g) => [g.id, g.name])))}</b></p>
-      {res.breakdown?.length > 0 && f.method !== 'CUSTOM' && (
+      {separate && res.breakdown?.length > 0 && (
+        <table>
+          <thead><tr><th>Evaluator group</th><th>Separate average result</th></tr></thead>
+          <tbody>{res.breakdown.map((b) => <tr key={b.group}><td>{groupName(db, b.group)}</td><td>{fmt(res.groupResults?.[b.group])}</td></tr>)}</tbody>
+        </table>
+      )}
+      {!separate && res.breakdown?.length > 0 && f.method !== 'CUSTOM' && (
         <table>
           <thead><tr><th>Group</th><th>Rating</th><th>Counts for</th>{points && <th>Points</th>}</tr></thead>
           <tbody>{res.breakdown.map((b) => <tr key={b.group}><td>{groupName(db, b.group)}</td><td>{b.score == null ? <span className="muted">no rating</span> : b.score.toFixed(2)}</td><td>{b.share ? `${+(b.share * 100).toFixed(1)}%` : '—'}</td>{points && <td>{b.share && b.contribution != null ? b.contribution.toFixed(2) : '—'}</td>}</tr>)}
@@ -117,7 +124,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
   const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId);
   const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => s.section.id));
   const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(t.sectionId)));
-  const shown = hasFinal(res), top = periodMax(db, periodId);
+  const shown = hasFinal(res), separate = res.status === 'separate', top = periodMax(db, periodId);
   return (
     <div className="result">
       <div className="result-head">
@@ -127,23 +134,27 @@ export function ResultCard({ res, db, periodId, own = false }) {
           <span className="muted">{TARGET_TYPES[res.type]} · {deptName(db, res.dept)}</span>
         </div>
         <div className={`score-box ${shown ? '' : 'none'}`}>
-          <span className="score-num">{shown ? fmt(res.final) : '—'}</span>
-          <span className="muted">{res.status === 'complete' ? `final score / ${top}` : res.status === 'reweighted' ? `final score / ${top} · one group had no rating` : STATUS_TEXT[res.status]}</span>
+          <span className="score-num">{separate ? 'Separate' : shown ? fmt(res.final) : '—'}</span>
+          <span className="muted">{separate ? 'No overall score is calculated' : res.status === 'complete' ? `final score / ${top}` : res.status === 'reweighted' ? `final score / ${top} · one group had no rating` : STATUS_TEXT[res.status]}</span>
           {shown && res.margin && <span className="score-margin" title="95% margin of error: the rating would very likely stay in this range if other students of the same classes had answered">{res.margin.moe < 0.005 ? 'exact: everyone answered' : `± ${res.margin.moe.toFixed(2)} · ${res.margin.confidence.toLowerCase()} confidence`}</span>}
         </div>
       </div>
       {shown && res.margin?.nearBand && <div className="note small">Close to a band limit: with its margin of error ({res.margin.low.toFixed(2)} to {res.margin.high.toFixed(2)}) this rating could be <b>{res.margin.nearBand[0]}</b> or <b>{res.margin.nearBand[1]}</b>. Read it with care before deciding on rewards or support.</div>}
       {res.status === 'reweighted' && <div className="note">{missingSentence(res, db)}</div>}
+      {separate && <div className="note">Each evaluator group's mean is reported independently. Results are not combined into an overall score.</div>}
       {res.status === 'incomplete' && <div className="note warn">No final score yet: {res.steps?.[0] || 'none of the evaluator groups has a valid result yet.'}</div>}
       {res.status === 'weights-missing' && <div className="note warn">No final score yet. HR has not set the weight for: {res.missingW.map((g) => groupName(db, g)).join(', ')}.</div>}
       <div className="group-rows">
-        {Object.entries(res.groups).map(([g, v]) => (
-          <div key={g} className="meter-row big">
-            <span><b>{groupName(db, g)}</b> <span className="muted">{v.weight == null ? (res.formula?.method === 'CUSTOM' ? 'in the custom formula' : 'weight not set') : `counts ${v.weight}%`} · {v.responded}/{v.required} responses{v.score != null && v.moe != null ? (v.moe === 0 ? ' · everyone answered' : ` · ± ${v.moe.toFixed(2)}`) : ''}</span></span>
-            <Meter value={v.score == null ? 0 : v.score / top} tone="brand" />
-            <b>{fmt(v.score)}</b>
-          </div>
-        ))}
+        {Object.entries(res.groups).map(([g, v]) => {
+          const score = separate ? v.result : v.score;
+          return (
+            <div key={g} className="meter-row big">
+            <span><b>{groupName(db, g)}</b> <span className="muted">{separate ? 'separate result' : v.weight == null ? (res.formula?.method === 'CUSTOM' ? 'in the custom formula' : 'weight not set') : `counts ${v.weight}%`} · {v.responded}/{v.required} responses{v.score != null && v.moe != null ? (v.moe === 0 ? ' · everyone answered' : ` · ± ${v.moe.toFixed(2)}`) : ''}</span></span>
+            <Meter value={score == null ? 0 : score / top} tone="brand" />
+            <b>{fmt(score)}</b>
+            </div>
+          );
+        })}
       </div>
       <Computation res={res} db={db} />
       {res.sections.length > 0 && (
@@ -197,6 +208,7 @@ export function DeptSummary({ db, periodId, dept }) {
   const results = computeAll(db, periodId).filter((r) => r.dept === dept);
   const withScore = results.filter(hasFinal);
   const avg = withScore.length ? withScore.reduce((a, r) => a + r.final, 0) / withScore.length : null;
+  const separateCount = results.filter((r) => r.status === 'separate').length;
   return (
     <div className="dept-summary">
       <Stats>
@@ -204,6 +216,7 @@ export function DeptSummary({ db, periodId, dept }) {
         <Stat icon="check" label="Total respondents" value={respondents} sub="evaluations counted" tone="good" />
         <Stat icon="star" label="Average final score" value={fmt(avg)} sub={`${withScore.length} with a final score`} />
       </Stats>
+      {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results; they are not included in the average final score.</p>}
       {groups.length === 0 && <Empty icon="report" title="No evaluations for this department in this period" />}
       <Tabs tabs={groups.map((g) => [g, groupName(db, g)])} value={g1} onChange={setG} label="Evaluator group" />
       {groups.map((g) => {
@@ -492,6 +505,7 @@ export default function Reports() {
   const withFinal = all.filter(hasFinal);
   const avg = withFinal.length ? withFinal.reduce((x, y) => x + y.final, 0) / withFinal.length : null;
   const invalid = secRows.filter((x) => !x.valid).length;
+  const separateCount = all.filter((r) => r.status === 'separate').length;
 
   return (
     <>
@@ -506,6 +520,7 @@ export default function Reports() {
       <Stat icon="users" label="With a final score" value={`${withFinal.length} / ${all.length}`} sub={`${all.filter((r) => r.status === 'reweighted').length} computed without one group (no rating)`} />
       <Stat icon="chart" label="Classes excluded" value={`${invalid} / ${secRows.length}`} sub="not enough students answered" tone={invalid ? 'warn' : ''} />
     </Stats>
+    {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results. They are not combined or included in the average final score.</p>}
     <Card actions={tab !== 'ubprint' && <PrintButton label={tab === 'individual' ? 'Print UB report' : 'Print'} />}>
       <Tabs tabs={tabs} value={tab} onChange={setTab} label="Parts of this page" />
       {tab !== 'ubprint' && !FORMAL_TABS.includes(tab) && <h3 className="print-only">evalU · {period.name} · {tabs.find((t) => t[0] === tab)?.[1]}</h3>}
@@ -513,11 +528,11 @@ export default function Reports() {
       <div className={FORMAL_TABS.includes(tab) ? 'no-print' : undefined}>
       {tab === 'overall' && (
         <table>
-          <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score</th><th>Status</th></tr></thead>
+          <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score / group results</th><th>Status</th></tr></thead>
           <tbody>{all.map((r) => (
             <tr key={r.targetId}><td><button className="link" onClick={() => { setTid(r.targetId); setTab('individual'); }}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td><td>{deptName(db, r.dept)}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td>
-              <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind="pending">{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
+              <td>{r.status === 'separate' ? <span>{Object.entries(r.groupResults || {}).map(([g, score]) => `${groupName(db, g)}: ${fmt(score)}`).join(' · ') || 'No group results yet'}</span> : <div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div>}</td>
+              <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind={r.status === 'separate' ? 'info' : 'pending'}>{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
           ))}</tbody>
         </table>
       )}

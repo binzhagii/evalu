@@ -221,7 +221,12 @@ try {
   const S = { ST: 4.3, DEAN: 4.5, CHAIR: 4.1 };
   const w = (a, b, c) => ({ ...base, components: [{ ...base.components[0], weight: a }, { ...base.components[1], weight: b }, { ...base.components[2], weight: c }] });
   await tc('TC-34', 'Dynamic formula: weights', 'Same answers, 40/40/20 then 30/50/20 (configuration only)', [4.34, 4.36], () => [F.computeFinal(w(40, 40, 20), S).final, F.computeFinal(w(30, 50, 20), S).final]);
-  await tc('TC-35', 'Dynamic formula: method', 'Switch from weighted to simple average (S + D + P) / 3', 4.3, () => F.computeFinal({ ...base, method: 'AVERAGE' }, S).final);
+  await tc('TC-35', 'Dynamic formula: method', 'Average the evaluator-group means equally to produce one overall score', 4.3, () => F.computeFinal({ ...base, method: 'AVERAGE' }, S).final);
+  await tc('TC-168', 'Separate group averages', 'Compute each evaluator group independently; a missing group does not block the others and no overall score is returned', { final: null, status: 'separate', groupResults: { ST: 4.3, DEAN: null, CHAIR: 4.1 }, valid: true }, () => {
+    const f = { ...base, method: 'SEPARATE_AVERAGES', missing: '', minGroups: 0 };
+    const r = F.computeFinal(f, { ...S, DEAN: null });
+    return { final: r.final, status: r.status, groupResults: r.groupResults, valid: F.validateFormula(f).length === 0 };
+  });
   await tc('TC-36', 'Dynamic formula: missing group', 'Dean missing: re-weight / invalidate / count as zero / use the others\' average', [4.23, null, 2.54, 4.22], () => ['REWEIGHT', 'INVALIDATE', 'ZERO', 'SUBSTITUTE_MEAN'].map((m) => F.computeFinal({ ...base, missing: m }, { ...S, DEAN: null }).final));
   await tc('TC-37', 'Dynamic formula: custom expression', 'Expression 0.3*ST + 0.5*DEAN + 0.2*CHAIR', 4.36, () => F.computeFinal({ ...base, method: 'CUSTOM', missing: 'INVALIDATE', expression: '0.3*ST + 0.5*DEAN + 0.2*CHAIR' }, S).final);
   await tc('TC-38', 'Security: no code execution', 'Expressions with code: process.exit(), constructor(1), ST.constructor, __proto__', 'all rejected', () => (['process.exit()', 'constructor(1)', 'ST.constructor', '__proto__', 'require("fs")'].every((x) => { try { F.parseExpression(x, ['ST']); return false; } catch { return true; } }) ? 'all rejected' : 'one was accepted'));
@@ -239,7 +244,7 @@ try {
   const before = (await call('/api/data', { cookie: hr })).data;
   const p1Before = L.computeTarget(before, 'p1', 'fac_a1').final;
   let fxId;
-  await tc('TC-41', 'Formula approval workflow', 'Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates', ['409', '400', '403', '200', '200'], async () => {
+  await tc('TC-41', 'Formula approval workflow', 'Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates; retain the selected method', { workflow: ['409', '400', '403', '200', '200'], savedMethod: 'AVERAGE' }, async () => {
     const d = await act(hr, 'saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', config: { ...base, name: 'College faculty (simple average)', method: 'AVERAGE' } });
     fxId = d.data.result.id;
     const a = (await act(hr, 'activateFormula', { id: fxId })).status;
@@ -248,7 +253,8 @@ try {
     const c = (await act(hr, 'approveFormula', { id: fxId })).status;
     const e = (await act(vp, 'approveFormula', { id: fxId })).status;
     const f = (await act(hr, 'activateFormula', { id: fxId })).status;
-    return [a, b, c, e, f].map(String);
+    const savedMethod = (await call('/api/data', { cookie: hr })).data.formulas.find((x) => x.id === fxId).config.method;
+    return { workflow: [a, b, c, e, f].map(String), savedMethod };
   });
   await tc('TC-42', 'Formula versioning', 'After activating the new formula: a closed period keeps its rating; the open period with answers keeps its formula', { closedUnchanged: true, openKept: true }, async () => {
     const after = (await call('/api/data', { cookie: hr })).data;

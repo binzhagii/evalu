@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
-  TARGET_TYPES, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, formGroups, formulaKey, methodOf, asPercentages,
+  TARGET_TYPES, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS, formGroups, formulaKey, methodOf, methodList,
   defaultFormula, policyFor, periodById, validateFormula, computeFinal, formulaWords, deptName,
 } from '../lib/logic';
 import { Card, Select, Badge, Tabs, ask, useNav, useNavArgs, usePages } from '../ui';
@@ -22,9 +22,27 @@ function FormulaForm({ f, setF, groupNames, readOnly, onEditGroup, onAddGroup })
   const setComp = (i, k, v) => set('components', f.components.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
   const total = f.components.reduce((a, c) => a + (Number(c.weight) || 0), 0);
   const m = methodOf(f.method, f.methodVersion ?? 1);
-  const weighted = !!m?.usesWeights; // false only for a formula sent earlier with another method (read only)
+  const weighted = !!m?.usesWeights;
+  const separate = !!m?.separateGroups;
+  const versionCount = new Map();
+  for (const option of methodList()) versionCount.set(option.id, (versionCount.get(option.id) || 0) + 1);
   return (
     <div className="fx-form">
+      <label className="inline">Rating setting <Select disabled={readOnly} value={`${f.method}@${f.methodVersion ?? 1}`} onChange={(key) => {
+        const split = key.lastIndexOf('@'), id = key.slice(0, split), version = Number(key.slice(split + 1));
+        const next = methodOf(id, version);
+        let components = f.components;
+        if (next?.usesWeights && components.length && components.every((c) => c.weight == null || c.weight === '')) {
+          const each = Math.floor(10000 / components.length) / 100;
+          components = components.map((c, i) => ({ ...c, weight: i === components.length - 1 ? +(100 - each * (components.length - 1)).toFixed(2) : each }));
+        }
+        const missing = next.separateGroups || next.missingRules.includes(f.missing) ? f.missing : next.missingRules[0];
+        setF({ ...f, method: id, methodVersion: version, components, missing, minGroups: f.minGroups || 1 });
+      }}>
+        {methodList().map((option) => <option key={`${option.id}@${option.version}`} value={`${option.id}@${option.version}`}>{option.label}{versionCount.get(option.id) > 1 ? ` (algorithm v${option.version})` : ''}</option>)}
+      </Select></label>
+      {m?.help && <p className="muted small">{m.help}</p>}
+      {separate && <p className="note">Each evaluator group's ratings are averaged independently and reported separately. No overall score is calculated.</p>}
       <h4>1. Evaluator groups{weighted ? ' and their percentages' : ''}</h4>
       <table className="fx-comps">
         <tbody>
@@ -39,8 +57,11 @@ function FormulaForm({ f, setF, groupNames, readOnly, onEditGroup, onAddGroup })
         </tbody>
       </table>
       {!readOnly && <div className="row"><button className="ghost" onClick={onAddGroup}>+ Add a group to this formula</button></div>}
-      <h4>2. If a group has no rating (for example, the Dean did not evaluate)</h4>
-      <Select disabled={readOnly} value={f.missing} onChange={(v) => set('missing', v)}>{!f.missing && <option value="">Choose…</option>}{Object.entries(MISSING_RULES).filter(([k]) => !m || m.missingRules.includes(k)).map(([k, l]) => <option key={k} value={k}>{short(l)}</option>)}</Select>
+      {m?.usesExpression && <label>Formula expression <input className="wide mono" disabled={readOnly} value={f.expression || ''} onChange={(e) => set('expression', e.target.value)} placeholder="e.g. 0.4*ST + 0.4*DEAN + 0.2*CHAIR" /></label>}
+      {!separate && <>
+        <h4>2. If a group has no rating (for example, the Dean did not evaluate)</h4>
+        <Select disabled={readOnly} value={f.missing} onChange={(v) => set('missing', v)}>{!f.missing && <option value="">Choose…</option>}{Object.entries(MISSING_RULES).filter(([k]) => !m || m.missingRules.includes(k)).map(([k, l]) => <option key={k} value={k}>{short(l)}</option>)}</Select>
+      </>}
 
       <details className="source">
         <summary>More options</summary>
@@ -53,9 +74,9 @@ function FormulaForm({ f, setF, groupNames, readOnly, onEditGroup, onAddGroup })
           <label className="inline">Effective until <input type="date" disabled={readOnly} value={f.effectiveUntil || ''} onChange={(e) => set('effectiveUntil', e.target.value)} /></label>
           <span className="muted small">Dates are matched against the period's start date. Leave blank for no date limit.</span>
         </div>
-        <div className="row">
+        {!separate && <div className="row">
           <label className="inline">Give a final rating only when at least <input type="number" min="1" max={Math.max(1, f.components.length)} className="tiny" disabled={readOnly} value={f.minGroups} onChange={(e) => set('minGroups', Number(e.target.value))} /> group(s) have a rating</label>
-        </div>
+        </div>}
         <p>How many students of a class must answer is set once for everyone, under <b>Evaluation rules</b>.</p>
         {f.components.map((c, i) => (
           <div key={c.group} className="row">
@@ -122,16 +143,16 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
   const [groupId, setGroupId] = useState(null);
   const [rev, setRev] = useState(0); // a group was added to the draft on the server: read the draft again
   const [baseEdits, setBaseEdits] = useState(0); // the draft as it was when read: saving checks nobody changed it in between
-  useEffect(() => { setF(working ? structuredClone(editable ? asPercentages(working.config) : working.config) : null); setBaseEdits(working?.meta?.log?.length || 0); }, [working?.id, working?.status, rev]); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
+  useEffect(() => { setF(working ? structuredClone(working.config) : null); setBaseEdits(working?.meta?.log?.length || 0); }, [working?.id, working?.status, rev]); // eslint-disable-line react-hooks/exhaustive-deps, react/set-state-in-effect
   const errs = f && editable ? validateFormula(f, { allowedGroups: formGroups(db, tt, { scheduled: true }), groupNames: names }) : [];
-  const dirty = !!(editable && f && JSON.stringify(f) !== JSON.stringify(asPercentages(working.config)));
+  const dirty = !!(editable && f && JSON.stringify(f) !== JSON.stringify(working.config));
   useEffect(() => { onUnsaved(dirty); }, [dirty, onUnsaved]);
   const name = TARGET_TYPES[tt], only = dept ? deptName(db, dept) : '';
   const who = `${name}${dept ? ` (${only} only)` : ''}`;
 
   /** Start a draft from the formula in use. */
   const change = async () => {
-    const config = structuredClone(asPercentages(baseline));
+    const config = structuredClone(baseline);
     config.name = `${name}${dept ? ` – ${only}` : ''}`;
     // a department's first formula has its own dates, not those of the formula it is copied from
     if (dept && config.dept !== dept) { config.effectiveFrom = ''; config.effectiveUntil = ''; }
@@ -167,7 +188,7 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
     back(); setRev((n) => n + 1); setPart('formula');
     setMsg(r.toolReady ? `${r.name} is in the new formula.` : <>{r.name} is in the new formula. Next: finish its tool and click "Use this version", then send the formula to the VP. <button className="link" onClick={() => go('forms', { toolId: r.toolId })}>Open its tool</button></>);
   };
-  if (screen === 'add') return <AddGroup who={who} tt={tt} dept={dept} base={asPercentages(working ? working.config : baseline)} first={groupId} onDone={added} onCancel={() => back()} onNewGroup={() => back('new')} />;
+  if (screen === 'add') return <AddGroup who={who} tt={tt} dept={dept} base={working ? working.config : baseline} first={groupId} onDone={added} onCancel={() => back()} onNewGroup={() => back('new')} />;
   if (screen === 'group' || screen === 'new') return <GroupForm g={screen === 'group' ? db.evaluatorGroups.find((x) => x.id === groupId) : null} backTo={screen === 'new' ? 'Back to adding a group' : `Back to ${name}`} onCancel={() => back(screen === 'new' ? 'add' : null)} onDone={(r) => { if (screen === 'new') { setGroupId(r.id); back('add'); } else back(); }} />;
 
   const parts = [['formula', 'Formula'], ['from', 'Where it comes from'], ...(dept || !isHR ? [] : [['depts', 'Departments']])];
@@ -210,7 +231,7 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
           </div>
         </Card>
       )}
-      {part === 'formula' && (!isHR || !working) && <Card title="Who rates, and how much it counts"><Shares f={baseline} tt={tt} /></Card>}
+      {part === 'formula' && (!isHR || !working) && <Card title="Who rates, and how results are calculated"><Shares f={baseline} tt={tt} /></Card>}
       {part === 'from' && <BothLevels formula={baseline} tt={tt} dept={dept || null} />}
       {part === 'depts' && <OwnFormulas tt={tt} onOpen={(d) => onOpen({ tt, dept: d })} />}
     </>
@@ -256,8 +277,9 @@ function OldResultsCheck({ db }) {
     const key = d.formula?.key || '';
     // results stored before the whole formula was kept with them: the version fixed in the period
     const f = d.formula?.components ? d.formula : (p?.formulas || {})[key] || defaultFormula((p?.rules || db.rules)[key.split('|')[0]] || {}, policyFor(db, r.periodId));
-    const again = computeFinal(f, Object.fromEntries(Object.entries(d.groups || {}).map(([g, x]) => [g, x.score ?? null]))).final;
-    return { r, p, f, same: again === d.final, again };
+    const computed = computeFinal(f, Object.fromEntries(Object.entries(d.groups || {}).map(([g, x]) => [g, x.score ?? null])));
+    const same = computed.final === d.final && JSON.stringify(computed.groupResults || null) === JSON.stringify(d.groupResults || null);
+    return { r, p, f, same, again: computed.final, groupResults: computed.groupResults };
   }));
   const periods = rows ? [...new Set(rows.map((x) => x.r.periodId))] : [];
   const bad = rows ? rows.filter((x) => !x.same) : [];
@@ -276,7 +298,7 @@ function OldResultsCheck({ db }) {
             return <tr key={pid}><td>{xs[0].p?.name || pid}</td><td className="small">{used.join('; ') || '—'}</td><td>{xs.length}</td><td>{ok === xs.length ? <Badge kind="completed">all {xs.length}</Badge> : <Badge kind="overdue">{ok} of {xs.length}</Badge>}</td></tr>;
           })}</tbody>
         </table>
-        {bad.length > 0 && <ul>{bad.slice(0, 20).map((x) => <li key={x.r.periodId + x.r.targetId}>{db.users.find((u) => u.id === x.r.targetId)?.name}: saved {String(x.r.data.final)}, computed again {String(x.again)}</li>)}</ul>}
+        {bad.length > 0 && <ul>{bad.slice(0, 20).map((x) => <li key={x.r.periodId + x.r.targetId}>{db.users.find((u) => u.id === x.r.targetId)?.name}: saved {JSON.stringify(x.r.data.groupResults ?? x.r.data.final)}, computed again {JSON.stringify(x.groupResults ?? x.again)}</li>)}</ul>}
       </>)}
     </Card>
   );

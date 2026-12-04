@@ -75,7 +75,7 @@ export function defaultFormula(weights = {}, policy = {}) {
  * groups; "every group the same" becomes equal percentages, and HR types the percentages of a written expression.
  */
 export function asPercentages(f) {
-  if (f.method === 'WEIGHTED_AVERAGE') return f;
+  if (f.method === 'WEIGHTED_AVERAGE' || methodOf(f.method, f.methodVersion ?? 1)?.separateGroups) return f;
   const m = methodOf(f.method, f.methodVersion ?? 1), comps = f.components || [], n = comps.length;
   const each = n ? Math.floor(10000 / n) / 100 : 0;
   const weight = (c, i) => (m?.usesWeights ? c.weight : m?.equalShares ? (i === n - 1 ? +(100 - each * (n - 1)).toFixed(2) : each) : null);
@@ -110,16 +110,20 @@ export function validateFormula(f, { allowedGroups = null, groupNames = {} } = {
     if (Math.abs(total - 100) > 1e-9) errs.push(`The weights add up to ${+total.toFixed(2)}%; they must add up to 100%.`);
   }
   if (m?.validate) errs.push(...m.validate(f, { groupNames }));
-  if (!has(MISSING_RULES, f.missing)) errs.push('Choose what happens when a group is missing.');
-  else if (m && !m.missingRules.includes(f.missing)) errs.push(`"${MISSING_RULES[f.missing].split(':')[0]}" does not work with "${m.label}"; choose another rule for a missing group.`);
+  if (!m?.separateGroups) {
+    if (!has(MISSING_RULES, f.missing)) errs.push('Choose what happens when a group is missing.');
+    else if (m && !m.missingRules.includes(f.missing)) errs.push(`"${MISSING_RULES[f.missing].split(':')[0]}" does not work with "${m.label}"; choose another rule for a missing group.`);
+  }
   const d = Number(f.rounding?.decimals);
   if (!Number.isInteger(d) || d < 0 || d > 4) errs.push('Decimal places must be 0 to 4.');
   if (!has(ROUNDING_METHODS, f.rounding?.method)) errs.push('Choose a rounding method.');
   if (f.effectiveFrom && !validDate(f.effectiveFrom)) errs.push('Effective-from date must be a valid calendar date.');
   if (f.effectiveUntil && !validDate(f.effectiveUntil)) errs.push('Effective-until date must be a valid calendar date.');
   if (f.effectiveFrom && f.effectiveUntil && f.effectiveUntil < f.effectiveFrom) errs.push('Effective-until date must be on or after the effective-from date.');
-  const mg = Number(f.minGroups ?? 1);
-  if (!Number.isInteger(mg) || mg < 1 || mg > Math.max(1, comps.length)) errs.push('The minimum number of groups must be between 1 and the number of groups.');
+  if (!m?.separateGroups) {
+    const mg = Number(f.minGroups ?? 1);
+    if (!Number.isInteger(mg) || mg < 1 || mg > Math.max(1, comps.length)) errs.push('The minimum number of groups must be between 1 and the number of groups.');
+  }
   return errs;
 }
 
@@ -155,6 +159,19 @@ export function computeFinal(f, scores) {
     transformed[c.group] = result;
   }
   missing = groups.filter((g) => transformed[g] == null);
+  if (m.separateGroups) {
+    const groupResults = Object.fromEntries(comps.map((c) => [
+      c.group,
+      transformed[c.group] == null ? null : roundBy(transformed[c.group], dec, how),
+    ]));
+    const breakdown = comps.map((c) => ({
+      group: c.group, score: scores[c.group] ?? null, used: transformed[c.group], weight: null, share: null, contribution: null,
+    }));
+    return {
+      ...out(null, 'separate', null, breakdown, ['Each evaluator group is averaged independently. No overall rating is calculated.']),
+      groupResults,
+    };
+  }
   const have = groups.filter((g) => transformed[g] != null);
   if (!have.length) return out(null, 'incomplete', null, [], ['No group has a valid result yet.']);
   if (have.length < Number(f.minGroups || 1)) return out(null, 'incomplete', null, [], [`Only ${have.length} group(s) have a result; the formula needs at least ${f.minGroups}.`]);
@@ -192,6 +209,7 @@ export function formulaWords(f, names = {}) {
 }
 /** How a result was reached, in plain numbers: "40% × 3.50 + 40% × 3.60 + 20% × 3.40 = 3.52". */
 export function howInWords(r) {
+  if (r.status === 'separate') return 'Each evaluator group has a separate average; no overall rating is calculated.';
   if (r.final == null) return r.status === 'weights-missing' ? 'Percentages are not set yet.' : 'No final rating yet.';
   if (r.how) return `${r.how} = ${r.final}`;
   // results stored before the modules existed (weighted or simple average)
