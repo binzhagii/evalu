@@ -17,8 +17,9 @@
 //   label, help   what HR sees on the Rating formula page (plain words)
 //   usesWeights   true: HR types a percentage per group (they must add up to 100%)
 //   equalShares   true: every group counts the same (shown as equal percentages)
+//   separateGroups true: return one independently rounded result per group, with no overall score
 //   usesExpression true: HR writes the formula (shows the formula box)
-//   advanced      true: a special-case method (the Scoring page itself only uses percentages, WEIGHTED_AVERAGE)
+//   advanced      true: a specialist method (its help and required inputs are shown in the formula editor)
 //   missingRules  the "if a group has no rating" rules that make sense for this method
 //   compute(items, formula) → { raw, parts?, how, error? }
 //       items  [{ group, value, weight }]: the groups that take part, each with a rating
@@ -33,6 +34,7 @@ import simpleAverage from './simple-average.js';
 import geometricMean from './geometric-mean.js';
 import harmonicMean from './harmonic-mean.js';
 import custom from './custom.js';
+import separateAverages from './separate-averages.js';
 
 const REGISTRY = new Map();
 const methodKey = (id, version) => `${id}@${version}`;
@@ -57,7 +59,7 @@ export function registerMethod(m) {
   return method;
 }
 
-[weightedAverage, simpleAverage, geometricMean, harmonicMean, custom].forEach(registerMethod);
+[weightedAverage, simpleAverage, geometricMean, harmonicMean, custom, separateAverages].forEach(registerMethod);
 
 /** The module for a method id, or null. */
 export const methodOf = (id, version = 1) => (typeof id === 'string' && REGISTRY.get(methodKey(id, version))) || null;

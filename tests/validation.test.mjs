@@ -84,8 +84,8 @@ try {
   await tc('TC-164', 'FR12 class count', 'A student opens evalU: each of their classes in an open period has its count (answered, class size, needed); no student names or other answers come with it', { everyClass: true, matches: true, noNames: true }, async () => {
     const { d, open } = await mineOpen();
     const cp = d.classProgress || {};
-    const matches = open.every((t) => { const c = cp[`${t.periodId}|${t.sectionId}`]; const n = sql.prepare("SELECT count(*) n FROM tasks k JOIN responses r ON r.task_id = k.id WHERE k.period_id = ? AND k.section_id = ? AND k.evaluator_group = 'ST'").get(t.periodId, t.sectionId).n; return c && c.answered === n && c.size >= n && c.needed > 0; });
-    return { everyClass: open.length > 0 && open.every((t) => cp[`${t.periodId}|${t.sectionId}`]), matches, noNames: !d.users.some((u) => u.role === 'ST' && u.id !== stuId) && !d.tasks.some((t) => t.evaluatorId && t.evaluatorId !== stuId) };
+    const matches = open.every((t) => { const c = cp[`${t.periodId}|${t.sectionId}|${t.targetType}`]; const n = sql.prepare("SELECT count(*) n FROM tasks k JOIN responses r ON r.task_id = k.id WHERE k.period_id = ? AND k.section_id = ? AND k.evaluator_group = 'ST'").get(t.periodId, t.sectionId).n; return c && c.answered === n && c.size >= n && c.needed > 0; });
+    return { everyClass: open.length > 0 && open.every((t) => cp[`${t.periodId}|${t.sectionId}|${t.targetType}`]), matches, noNames: !d.users.some((u) => u.role === 'ST' && u.id !== stuId) && !d.tasks.some((t) => t.evaluatorId && t.evaluatorId !== stuId) };
   });
   await tc('TC-165', 'Autosave', 'A student answers 2 questions: autosave (the same fast save as Finish later); read again; HR saves something else meanwhile; another person\'s evaluation; a rating of 9 on a 1-4 tool; after submitting', { saved: 200, kept: 2, afterOtherSave: 2, other: 403, tooHigh: 400, afterSubmit: 409 }, async () => {
     const { d, open } = await mineOpen();
@@ -221,7 +221,12 @@ try {
   const S = { ST: 4.3, DEAN: 4.5, CHAIR: 4.1 };
   const w = (a, b, c) => ({ ...base, components: [{ ...base.components[0], weight: a }, { ...base.components[1], weight: b }, { ...base.components[2], weight: c }] });
   await tc('TC-34', 'Dynamic formula: weights', 'Same answers, 40/40/20 then 30/50/20 (configuration only)', [4.34, 4.36], () => [F.computeFinal(w(40, 40, 20), S).final, F.computeFinal(w(30, 50, 20), S).final]);
-  await tc('TC-35', 'Dynamic formula: method', 'Switch from weighted to simple average (S + D + P) / 3', 4.3, () => F.computeFinal({ ...base, method: 'AVERAGE' }, S).final);
+  await tc('TC-35', 'Dynamic formula: method', 'Average the evaluator-group means equally to produce one overall score', 4.3, () => F.computeFinal({ ...base, method: 'AVERAGE' }, S).final);
+  await tc('TC-168', 'Separate group averages', 'Compute each evaluator group independently; a missing group does not block the others and no overall score is returned', { final: null, status: 'separate', groupResults: { ST: 4.3, DEAN: null, CHAIR: 4.1 }, valid: true }, () => {
+    const f = { ...base, method: 'SEPARATE_AVERAGES', missing: '', minGroups: 0 };
+    const r = F.computeFinal(f, { ...S, DEAN: null });
+    return { final: r.final, status: r.status, groupResults: r.groupResults, valid: F.validateFormula(f).length === 0 };
+  });
   await tc('TC-36', 'Dynamic formula: missing group', 'Dean missing: re-weight / invalidate / count as zero / use the others\' average', [4.23, null, 2.54, 4.22], () => ['REWEIGHT', 'INVALIDATE', 'ZERO', 'SUBSTITUTE_MEAN'].map((m) => F.computeFinal({ ...base, missing: m }, { ...S, DEAN: null }).final));
   await tc('TC-37', 'Dynamic formula: custom expression', 'Expression 0.3*ST + 0.5*DEAN + 0.2*CHAIR', 4.36, () => F.computeFinal({ ...base, method: 'CUSTOM', missing: 'INVALIDATE', expression: '0.3*ST + 0.5*DEAN + 0.2*CHAIR' }, S).final);
   await tc('TC-38', 'Security: no code execution', 'Expressions with code: process.exit(), constructor(1), ST.constructor, __proto__', 'all rejected', () => (['process.exit()', 'constructor(1)', 'ST.constructor', '__proto__', 'require("fs")'].every((x) => { try { F.parseExpression(x, ['ST']); return false; } catch { return true; } }) ? 'all rejected' : 'one was accepted'));
@@ -239,7 +244,7 @@ try {
   const before = (await call('/api/data', { cookie: hr })).data;
   const p1Before = L.computeTarget(before, 'p1', 'fac_a1').final;
   let fxId;
-  await tc('TC-41', 'Formula approval workflow', 'Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates', ['409', '400', '403', '200', '200'], async () => {
+  await tc('TC-41', 'Formula approval workflow', 'Draft → activate without approval → submit without basis → HR approves own → VP approves → HR activates; retain the selected method', { workflow: ['409', '400', '403', '200', '200'], savedMethod: 'AVERAGE' }, async () => {
     const d = await act(hr, 'saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', config: { ...base, name: 'College faculty (simple average)', method: 'AVERAGE' } });
     fxId = d.data.result.id;
     const a = (await act(hr, 'activateFormula', { id: fxId })).status;
@@ -248,7 +253,8 @@ try {
     const c = (await act(hr, 'approveFormula', { id: fxId })).status;
     const e = (await act(vp, 'approveFormula', { id: fxId })).status;
     const f = (await act(hr, 'activateFormula', { id: fxId })).status;
-    return [a, b, c, e, f].map(String);
+    const savedMethod = (await call('/api/data', { cookie: hr })).data.formulas.find((x) => x.id === fxId).config.method;
+    return { workflow: [a, b, c, e, f].map(String), savedMethod };
   });
   await tc('TC-42', 'Formula versioning', 'After activating the new formula: a closed period keeps its rating; the open period with answers keeps its formula', { closedUnchanged: true, openKept: true }, async () => {
     const after = (await call('/api/data', { cookie: hr })).data;
@@ -402,6 +408,85 @@ try {
       new: F.computeFinal({ ...oldFormula, methodVersion: 2 }, scores).final,
       oldAgain: F.computeFinal(oldFormula, scores).final,
       duplicateRejected,
+    };
+  });
+  let customEvaluateeId = '';
+  let multiRoleUserId = '';
+  await tc('TC-169', 'Dynamic evaluator and evaluatee roles', 'One person receives two evaluatee roles and assignments remain category-specific', { roles: 2, taskTypes: 2, computeTypes: 2 }, async () => {
+    const role = await act(hr, 'addEvaluateeRole', { name: 'Validation Department Head', evaluatorGroupIds: ['DEAN'] });
+    if (role.status !== 200) return { roleError: role.data.error };
+    customEvaluateeId = role.data.result.id;
+    const data = (await call('/api/data', { cookie: hr })).data;
+    const form = await act(hr, 'createForm', { targetType: customEvaluateeId, group: 'DEAN' });
+    if (form.status !== 200) return { formError: form.data.error };
+    const item = await act(hr, 'addNewFormItem', { instrumentId: form.data.result.id, text: 'Validation role-specific indicator' });
+    if (item.status !== 200) return { itemError: item.data.error };
+    const use = await act(hr, 'useForm', { instrumentId: form.data.result.id });
+    if (use.status !== 200) return { useError: use.data.error };
+    const config = L.defaultFormula(data.rules[customEvaluateeId], L.policyFor(data));
+    config.name = 'Validation Department Head';
+    config.components = config.components.map((c) => ({ ...c, weight: 100 }));
+    const formula = await act(hr, 'saveFormulaDraft', { targetType: customEvaluateeId, config });
+    if (formula.status !== 200) return { formulaError: formula.data.error };
+    const submit = await act(hr, 'submitFormula', { id: formula.data.result.id, basis: 'Validation test' });
+    if (submit.status !== 200) return { submitError: submit.data.error };
+    const approve = await act(vp, 'approveFormula', { id: formula.data.result.id });
+    if (approve.status !== 200) return { approveError: approve.data.error };
+    const activate = await act(hr, 'activateFormula', { id: formula.data.result.id, when: 'now' });
+    if (activate.status !== 200) return { activateError: activate.data.error };
+    const created = await act(hr, 'createUser', {
+      name: 'Validation Multi-role Person', username: 'validation_multi_role', email: 'validation.multi.role@ubaguio.edu',
+      role: 'TP', position: 'faculty', dept: 'A', evaluatorGroupIds: ['DEAN'], evaluateeTypeIds: ['COLLEGE_FACULTY', customEvaluateeId],
+    });
+    if (created.status !== 200) return { userError: created.data.error };
+    multiRoleUserId = created.data.result.id;
+    let periodId = (await call('/api/data', { cookie: hr })).data.periods.find((p) => p.status === 'open')?.id;
+    if (!periodId) {
+      const period = await act(hr, 'createPeriod', { name: 'AY 2098-2099 1st Semester', deadline: '2099-12-31' });
+      if (period.status !== 200) return { periodError: period.data.error };
+      periodId = period.data.result.id;
+    }
+    let d = (await call('/api/data', { cookie: hr })).data;
+    for (const targetType of ['COLLEGE_FACULTY', customEvaluateeId]) {
+      if (d.tasks.some((t) => t.periodId === periodId && t.targetId === multiRoleUserId && t.targetType === targetType)) continue;
+      const added = await act(hr, 'addAssignment', { periodId, evaluatorId: 'dean_a', targetId: multiRoleUserId, targetType });
+      if (added.status !== 200) return { assignmentError: added.data.error };
+      d = (await call('/api/data', { cookie: hr })).data;
+    }
+    const tasks = d.tasks.filter((t) => t.targetId === multiRoleUserId);
+    const computed = L.computeAll(d, periodId).filter((r) => r.targetId === multiRoleUserId);
+    return {
+      roles: d.users.find((u) => u.id === multiRoleUserId).evaluateeTypeIds.length,
+      taskTypes: new Set(tasks.map((t) => t.targetType)).size,
+      computeTypes: new Set(computed.map((r) => r.type)).size,
+    };
+  });
+  await tc('TC-170', 'Predefined access profiles', 'Custom access role labels map to a fixed server permission profile; student access cannot create roles', { templateRole: 'NTP', customLabel: true, studentDenied: 403, studentTemplateDenied: 400 }, async () => {
+    const profile = await act(hr, 'addAccessRole', { name: 'Validation Office Evaluator', template: 'NTP' });
+    if (profile.status !== 200) return { profileError: profile.data.error };
+    const created = await act(hr, 'createUser', {
+      name: 'Validation Profile User', username: 'validation_profile_user', email: 'validation.profile.user@ubaguio.edu',
+      accessRoleId: profile.data.result.id, position: 'staff', dept: 'A', evaluatorGroupIds: ['NTPSTAFF'], evaluateeTypeIds: [],
+    });
+    if (created.status !== 200) return { createError: created.data.error };
+    const d = (await call('/api/data', { cookie: hr })).data;
+    return {
+      templateRole: d.users.find((u) => u.id === created.data.result.id).role,
+      customLabel: d.accessRoles.some((r) => r.id === profile.data.result.id && r.name === 'Validation Office Evaluator' && r.template === 'NTP'),
+      studentDenied: (await act(student, 'addAccessRole', { name: 'Unauthorized Profile', template: 'TP' })).status,
+      studentTemplateDenied: (await act(hr, 'addAccessRole', { name: 'Invalid Student Profile', template: 'ST' })).status,
+    };
+  });
+  await tc('TC-171', 'Role archival and history', 'Deleting roles with assignments archives them without removing account or task references', { evalRoleArchived: true, accountReferenceKept: true, taskReferenceKept: true, accessRoleArchived: true }, async () => {
+    const evalRole = await act(hr, 'deleteEvaluateeRole', { roleId: customEvaluateeId });
+    const accessRole = (await call('/api/data', { cookie: hr })).data.accessRoles.find((r) => r.name === 'Validation Office Evaluator');
+    const delAccess = await act(hr, 'deleteAccessRole', { roleId: accessRole.id });
+    const d = (await call('/api/data', { cookie: hr })).data;
+    return {
+      evalRoleArchived: evalRole.status === 200 && d.evaluateeRoles.some((r) => r.id === customEvaluateeId && r.active === false),
+      accountReferenceKept: d.users.some((u) => u.id === multiRoleUserId && u.evaluateeTypeIds.includes(customEvaluateeId)),
+      taskReferenceKept: d.tasks.some((t) => t.targetId === multiRoleUserId && t.targetType === customEvaluateeId),
+      accessRoleArchived: delAccess.status === 200 && d.accessRoles.some((r) => r.id === accessRole.id && r.active === false),
     };
   });
   /* ---------------- Part G: how sure the results are, early warning, development follow-up, fixes ---------------- */
@@ -948,10 +1033,10 @@ try {
     return { before, newPeriod: st(a, p.id), openPeriod: [open1, st(b, 'p4')], returned, left: c.db.formulas.find((f) => f.dept === 'A').status };
   });
   await tc('TC-123', 'Evaluator groups', 'A new group with members, added to a formula later; without members; a department formula where nobody is in the category, an office', { made: true, idle: 0, members: true, added: true, empty: false, nobody: false, office: false }, async () => {
-    const x = lab(), r = await x.run('addEvaluatorGroup', { name: 'Peers', positions: ['faculty'], userIds: ['dean_a'] }); L.syncOpenPeriods(x.db);
+    const x = lab(), r = await x.run('addEvaluatorGroup', { name: 'Peers', targetTypes: ['COLLEGE_FACULTY'], positions: ['faculty'], userIds: ['dean_a'] }); L.syncOpenPeriods(x.db);
     const idle = x.db.tasks.filter((t) => t.group === r.id).length, members = L.groupsOf(x.db, x.db.users.find((u) => u.id === 'fac_a1')).includes(r.id) && L.groupsOf(x.db, x.db.users.find((u) => u.id === 'dean_a')).includes(r.id);
     const g = await x.run('addGroupWithFormula', { targetType: 'COLLEGE_FACULTY', group: r.id, weights: { ST: 30, DEAN: 30, CHAIR: 20, [r.id]: 20 } });
-    const empty = await x.run('addEvaluatorGroup', { name: 'Nobody', positions: [], userIds: [] });
+    const empty = await x.run('addEvaluatorGroup', { name: 'Nobody', targetTypes: ['COLLEGE_FACULTY'], positions: [], userIds: [] });
     const cfg = { name: 'x', method: 'WEIGHTED_AVERAGE', components: [{ group: 'ST', weight: 100, aggregation: 'SECTION_AVERAGE' }], missing: 'REWEIGHT', minGroups: 1, rounding: { decimals: 2, method: 'HALF_UP' } };
     const basic = x.db.departments.find((d) => d.kind === 'basic').id; await x.run('addDepartment', { name: 'Registrar', kind: 'office' });
     return { made: r.ok, idle, members, added: g.ok && !!g.toolId, empty: empty.ok, nobody: (await x.run('saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', dept: basic, config: cfg })).ok, office: (await x.run('saveFormulaDraft', { targetType: 'COLLEGE_FACULTY', dept: x.db.departments.at(-1).id, config: cfg })).ok };
@@ -964,7 +1049,7 @@ try {
     const z = lab(); for (const u of z.db.users) if (u.dept === 'A' && u.position === 'chair') u.active = false;
     const b = lab(), be = b.db.departments.find((d) => d.kind === 'basic').id; b.db.users = b.db.users.filter((u) => !(u.dept === be && ['aprincipal', 'shead'].includes(u.position)));
     const o = noChair(); await o.activate('COLLEGE_FACULTY', 'A', C([['ST', 50], ['DEAN', 50]]));
-    const g = lab(), gr = await g.run('addEvaluatorGroup', { name: 'Library', positions: [], userIds: ['fac_a1'] }), added = await g.run('addGroupWithFormula', { targetType: 'COLLEGE_FACULTY', group: gr.id, tool: { copyFrom: g.tool('COLLEGE_FACULTY', 'DEAN').id }, weights: { ST: 40, DEAN: 30, CHAIR: 20, [gr.id]: 10 } });
+    const g = lab(), gr = await g.run('addEvaluatorGroup', { name: 'Library', targetTypes: ['COLLEGE_FACULTY'], positions: [], userIds: ['fac_a1'] }), added = await g.run('addGroupWithFormula', { targetType: 'COLLEGE_FACULTY', group: gr.id, tool: { copyFrom: g.tool('COLLEGE_FACULTY', 'DEAN').id }, weights: { ST: 40, DEAN: 30, CHAIR: 20, [gr.id]: 10 } });
     await g.run('useForm', { instrumentId: added.toolId }); await g.run('submitFormula', { id: added.id, basis: 'Validation test' }); await g.run('approveFormula', { id: added.id }, VPU); await g.run('activateFormula', { id: added.id, when: 'now' });
     const f = lab(); f.db.users = f.db.users.filter((u) => !(u.dept === 'A' && u.position === 'faculty' && u.id !== 'fac_a1'));
     const fa = await f.run('addGroupWithFormula', { targetType: 'COLLEGE_FACULTY', group: 'FAC', tool: { copyFrom: f.tool('COLLEGE_FACULTY', 'DEAN').id }, weights: { ST: 40, DEAN: 30, CHAIR: 20, FAC: 10 } });
@@ -1426,6 +1511,7 @@ try {
       chair: { by: by('chair_a'), tools: tools('chair_a') }, ap: { by: by('aprincipal'), tools: tools('aprincipal') }, sh: { by: by('shead'), tools: tools('shead') },
       principal: { type: L.targetType(d, d.users.find((u) => u.id === 'principal')), tool: pr && L.formForTask(d, pr)?.name.replace(' (UB tool)', '') },
       teaching: st?.name.replace(' (UB tool)', ''), final: L.computeTarget(x.db, p.id, 'chair_a').final,
+
     };
   });
 } finally {

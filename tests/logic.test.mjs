@@ -32,6 +32,18 @@ const r = L.computeTarget(t, 'p4', 'fac_a1');
 assert.equal(r.final, 3.6); // ST=4, Dean=4, Chair=2 -> .4*4+.4*4+.2*2
 assert.equal(r.status, 'complete');
 
+// Separate-average formulas produce one result per evaluator group, never an overall score.
+const separateDb = structuredClone(db);
+const separatePeriod = separateDb.periods.find((p) => p.id === 'p4');
+separatePeriod.formulas = {
+  ...(separatePeriod.formulas || {}),
+  COLLEGE_FACULTY: { ...L.defaultFormula(db.rules.COLLEGE_FACULTY), method: 'SEPARATE_AVERAGES', missing: '', minGroups: 0 },
+};
+const separate = L.computeTarget(separateDb, 'p4', 'fac_a1');
+assert.equal(separate.final, null);
+assert.equal(separate.status, 'separate');
+assert.deepEqual(separate.groupResults, Object.fromEntries(Object.entries(separate.groups).map(([g, x]) => [g, x.score == null ? null : L.roundBy(x.score, 2)])));
+
 // FR13: two program chairs are averaged within their 20%
 mk('chair_b', 'CHAIR', 4);
 assert.equal(L.computeTarget(t, 'p4', 'fac_a1').groups.CHAIR.score, 3);

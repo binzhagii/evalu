@@ -80,7 +80,7 @@ function TaskCard({ t, s, onOpen }) {
   const sec = db.sections.find((x) => x.id === t.sectionId);
   const ins = formForTask(db, t);
   const answered = t.draft ? Object.keys(t.draft.answers || {}).length : 0;
-  const cls = sec && db.classProgress?.[`${t.periodId}|${sec.id}`]; // how many of my class answered (a number only)
+  const cls = sec && db.classProgress?.[`${t.periodId}|${sec.id}|${t.targetType || targetType(db, tg)}`]; // how many of my class answered (a number only)
   return (
     <div className={`task-card ${s}`}>
       <div className="task-top">
@@ -151,7 +151,7 @@ function EvalForm({ taskId, onClose, onDone }) {
   const [answers, setAnswers] = useState(task.draft?.answers || {});
   const [comment, setComment] = useState(task.draft?.comment || '');
   // Dean/Principal and AP/PC/SH forms: two boxes, as on UB's paper form
-  const twoBoxes = hasPlanBoxes(task.group, targetType(db, target));
+  const twoBoxes = hasPlanBoxes(task.group, task.targetType || targetType(db, target));
   const saved = commentParts(task.draft?.comment);
   const [plan, setPlan] = useState(saved?.plan ?? '');
   const [improve, setImprove] = useState(saved?.improve ?? saved?.text ?? '');

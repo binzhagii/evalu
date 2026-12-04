@@ -4,6 +4,7 @@ import {
   STAGES, STAGE_LABEL, taskStatus, userById, periodById, sectionStats, targetsOf, deptName, groupName,
   groupsOf, isExemptSection, isTeacher, pendingApprovals, periodCovers, CLASS_TYPES, approvalRuleText, plural, policyFor, currentPolicy, activeDepts, schoolDepts, hasRule, ruleWords, ruleMark, participationForecast,
   SEMESTERS, closesAt, exemptPattern, exemptWords, saysExempt, deadlinePassed, deptsToConfirm, inTerm, isPastClass, nextTermOf, notStarted, suggestClassType, termLabel, workingTerm, localDay, periodName, samePeriod, schoolYearNow,
+  sectionStatsByRole, targetTypesOf, evaluateeRoleName,
 } from '../lib/logic';
 
 /** Types of class HR can pick for a section. A Clinical Instructor (Nursing) works in the clinical area or the skills lab. */
@@ -176,7 +177,7 @@ export function Assignments() {
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');
   const [st, setSt] = useState('');
-  const [add, setAdd] = useState({ evaluatorId: '', targetId: '' });
+  const [add, setAdd] = useState({ evaluatorId: '', targetId: '', targetType: '' });
   const [adding, setAdding] = useState(false);
   const tabs = [['summary', 'Summary'], ['all', 'All evaluations']];
   const [tab, setTab] = useTab(tabs, 'summary');
@@ -188,7 +189,11 @@ export function Assignments() {
   // personnel by name; students are counted per class, so nobody sees which student answered
   const period = periodById(db, pid), late = period && deadlinePassed(period);
   const perClass = new Map();
-  for (const t of tasks) if (t.group === 'ST') { const x = perClass.get(t.sectionId) || { id: t.sectionId, group: 'ST', targetId: t.targetId, sectionId: t.sectionId, n: 0, done: 0 }; x.n++; if (t.response) x.done++; perClass.set(t.sectionId, x); }
+  for (const t of tasks) if (t.group === 'ST') {
+    const key = `${t.sectionId}|${t.targetId}|${t.targetType || ''}`;
+    const x = perClass.get(key) || { id: key, group: 'ST', targetId: t.targetId, targetType: t.targetType, sectionId: t.sectionId, n: 0, done: 0 };
+    x.n++; if (t.response) x.done++; perClass.set(key, x);
+  }
   const statusOf = (r) => (r.done >= r.n ? 'completed' : late ? 'overdue' : 'pending');
   const all = [...newestFirst((db.assignments || []).filter((t) => t.periodId === pid).map((t) => ({ ...t, n: 1, done: t.done ? 1 : 0 }))), ...perClass.values()]
     .map((r) => { const sec = db.sections.find((x) => x.id === r.sectionId); return { ...r, sec, status: statusOf(r), who: r.group === 'ST' ? `Students of ${sec?.code || 'a class'}` : userById(db, r.evaluatorId)?.name || '' }; });
@@ -199,8 +204,10 @@ export function Assignments() {
   const addOne = async () => {
     setMsg('');
     if (!add.evaluatorId || !add.targetId) return setMsg('Choose an evaluator and a person to evaluate.');
-    if (await act('addAssignment', { periodId: pid, ...add })) { setMsg('Evaluation added.'); setAdd({ evaluatorId: '', targetId: '' }); setAdding(false); }
+    if (!add.targetType) return setMsg('Choose the evaluatee role for this assignment.');
+    if (await act('addAssignment', { periodId: pid, ...add })) { setMsg('Evaluation added.'); setAdd({ evaluatorId: '', targetId: '', targetType: '' }); setAdding(false); }
   };
+  const addTarget = userById(db, add.targetId);
 
   if (adding) {
     return (
@@ -209,7 +216,12 @@ export function Assignments() {
         {msg && <div className="note warn">{msg}</div>}
         <div className="row">
           <label>Who evaluates<br /><Select value={add.evaluatorId} onChange={(v) => setAdd({ ...add, evaluatorId: v })}><option value="">Choose the evaluator…</option>{evaluators.map((u) => <option key={u.id} value={u.id}>{u.name} ({groupsOf(db, u).map((g) => groupName(db, g)).join(' / ')})</option>)}</Select></label>
-          <label>Whom they evaluate<br /><Select value={add.targetId} onChange={(v) => setAdd({ ...add, targetId: v })}><option value="">Choose the person…</option>{targetsOf(db).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></label>
+          <label>Whom they evaluate<br /><Select value={add.targetId} onChange={(v) => {
+            const target = userById(db, v);
+            const types = targetTypesOf(db, target);
+            setAdd({ ...add, targetId: v, targetType: types.length === 1 ? types[0] : '' });
+          }}><option value="">Choose the person…</option>{targetsOf(db).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></label>
+          {addTarget && targetTypesOf(db, addTarget).length > 1 && <label>Evaluatee role<br /><Select value={add.targetType} onChange={(v) => setAdd({ ...add, targetType: v })}><option value="">Choose the role…</option>{targetTypesOf(db, addTarget).map((id) => <option key={id} value={id}>{evaluateeRoleName(db, id)}</option>)}</Select></label>}
         </div>
         <div className="row"><button onClick={addOne}>Add</button><button className="ghost" onClick={() => setAdding(false)}>Cancel</button></div>
       </Screen>
@@ -244,7 +256,7 @@ export function Assignments() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td>{r.who}</td><td>{groupName(db, r.group)}</td><td>{userById(db, r.targetId)?.name}</td>
+                <td>{r.who}</td><td>{groupName(db, r.group)}</td><td>{userById(db, r.targetId)?.name}<div className="muted small">{evaluateeRoleName(db, r.targetType || targetTypesOf(db, userById(db, r.targetId))[0])}</div></td>
                 <td>{r.sec ? <>{r.sec.code} <span className="muted small">{r.sec.subject}</span></> : '—'}</td>
                 <td>{r.group === 'ST' ? <span>{r.done} of {r.n} answered {r.status !== 'pending' && <StatusBadge s={r.status} />}</span> : <StatusBadge s={r.status} />}</td>
                 <td>{r.group !== 'ST' && !r.done && <button className="ghost" onClick={async () => (await ask('Remove this task?', `${r.who} will no longer evaluate ${userById(db, r.targetId)?.name} in this period.`, { ok: 'Remove task', danger: true })) && act('removeTask', { taskId: r.id })}>Remove</button>}</td>
@@ -533,6 +545,7 @@ function AddTeacher({ s, others, faculty, onDone }) {
       <div className="row"><button disabled={!who} onClick={add}>Add teacher</button><button className="ghost" onClick={() => onDone(null)}>Cancel</button></div>
       <p className="muted small">The class list stays the same for both. If you import this class list again later and it lists only one teacher, evalU asks about the other one: choose "Both teach it" to keep both.</p>
     </Screen>
+
   );
 }
 
@@ -599,12 +612,17 @@ function ClassProgress({ title, period: p, secs }) {
   const { db } = useApp();
   const [only, setOnly] = useState('');
   const [dept, setDept] = useState('');
-  const shown = secs.filter((s) => {
+  const expanded = secs.flatMap((s) => {
+    if (isExemptSection(s)) return [{ ...s, stats: null }];
+    const stats = sectionStatsByRole(db, p.id, s.id);
+    return stats.length ? stats.map((x) => ({ ...s, stats: x })) : [{ ...s, stats: sectionStats(db, p.id, s.id) }];
+  });
+  const shown = expanded.filter((s) => {
     if (dept && s.dept !== dept) return false;
     if (!only) return true;
     if (isExemptSection(s)) return false;
-    if (only === 'risk') return participationForecast(db, p.id, s.id)?.status === 'at-risk';
-    const st = sectionStats(db, p.id, s.id);
+    const st = s.stats;
+    if (only === 'risk') return participationForecast(db, p.id, s.id, Date.now(), st.targetRole)?.status === 'at-risk';
     return only === 'low' ? st.required && st.belowHalf : st.required && !st.belowHalf;
   }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }) || a.subject.localeCompare(b.subject)); // a class's teachers (e.g. a substitute) side by side
   const depts = db.departments.filter((d) => secs.some((s) => s.dept === d.id));
@@ -616,14 +634,16 @@ function ClassProgress({ title, period: p, secs }) {
                 {depts.length > 1 && <Select value={dept} onChange={setDept}><option value="">All departments</option>{depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}
               </div>
               <table>
-                <thead><tr><th>Class</th><th>Faculty</th><th>Responded</th><th>Rate</th><th>Standing</th><th>Forecast by {new Date(p.deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</th></tr></thead>
+                <thead><tr><th>Class</th><th>Faculty</th><th>Evaluatee role</th><th>Responded</th><th>Rate</th><th>Standing</th><th>Forecast by {new Date(p.deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</th></tr></thead>
                 <tbody>{rows.map((s) => {
-                  if (isExemptSection(s)) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td colSpan={2} className="muted">—</td><td><Badge kind="muted">not evaluated</Badge></td><td /></tr>;
-                  const st = sectionStats(db, p.id, s.id);
-                  if (s.replaced) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{st.responded} of {st.required}</td><td>{pct(st.rate)}</td><td><Badge kind="muted">replaced by {s.replaced.by}</Badge></td><td /></tr>;
-                  return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td><div className="meter-row"><Meter value={st.rate} mark={ruleMark(policyFor(db, p.id))} tone={st.valid ? 'good' : 'bad'} /><span>{st.responded}/{st.required} <span className="muted">needs {st.needed}</span></span></div></td><td>{pct(st.rate)}</td>
+                  if (isExemptSection(s)) return <tr key={s.id}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>—</td><td colSpan={2} className="muted">—</td><td><Badge kind="muted">not evaluated</Badge></td><td /></tr>;
+                  const st = s.stats;
+                  const role = st.targetRole ? evaluateeRoleName(db, st.targetRole) : '—';
+                  const fc = st.targetRole ? participationForecast(db, p.id, s.id, Date.now(), st.targetRole) : participationForecast(db, p.id, s.id);
+                  if (s.replaced) return <tr key={`${s.id}|${st.targetRole || ''}`}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{role}</td><td>{st.responded} of {st.required}</td><td>{pct(st.rate)}</td><td><Badge kind="muted">replaced by {s.replaced.by}</Badge></td><td /></tr>;
+                  return <tr key={`${s.id}|${st.targetRole || ''}`}><td>{s.code} – {s.subject}</td><td>{userById(db, s.facultyId)?.name}</td><td>{role}</td><td><div className="meter-row"><Meter value={st.rate} mark={st.required ? st.needed / st.required : 0} tone={st.valid ? 'good' : 'bad'} /><span>{st.responded}/{st.required} <span className="muted">needs {st.needed}</span></span></div></td><td>{pct(st.rate)}</td>
                     <td>{!st.required ? <span className="muted">no tasks yet</span> : st.belowHalf ? <Badge kind="overdue">{hasRule(policyFor(db, p.id)) ? 'not enough answers – would be left out' : `needs ${st.needed - st.responded} more to have a score`}</Badge> : <Badge kind="completed">enough responses</Badge>}</td>
-                    <td><ForecastBadge fc={participationForecast(db, p.id, s.id)} deadline={p.deadline} /></td></tr>;
+                    <td><ForecastBadge fc={fc} deadline={p.deadline} /></td></tr>;
                 })}</tbody>
               </table>
               {shown.length === 0 && <Empty icon="list" title="No classes match" />}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
-import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups } from '../lib/logic';
-import { Card, Select, Badge, Avatar, Empty, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
+import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, missingUbDepartments, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoles, evaluateeRoleName, accessRoleName, targetType, targetTypesOf } from '../lib/logic';
+import { Card, Select, Badge, Avatar, Empty, SaveInput, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
 
 /* ---------------- change your own password ---------------- */
 export function PasswordForm({ onDone, submitLabel = 'Change password', askCurrent = true }) {
@@ -94,7 +94,7 @@ export function MyAccount() {
             <tr><th>Name</th><td>{user.name}</td></tr>
             <tr><th>Username</th><td>{user.username}</td></tr>
             <tr><th>UB email</th><td>{user.email || '—'}</td></tr>
-            <tr><th>Role</th><td>{ROLES[user.role]}{Object.keys(POSITIONS[user.role] || {}).length > 1 && ` — ${POSITIONS[user.role][user.position] || user.position}`}</td></tr>
+            <tr><th>Role</th><td>{accessRoleName(db, user.accessRoleId || user.role)}{Object.keys(POSITIONS[user.role] || {}).length > 1 && ` — ${POSITIONS[user.role][user.position] || user.position}`}</td></tr>
             {user.dept && <tr><th>Department</th><td>{deptName(db, user.dept)}</td></tr>}
           </tbody>
         </table>
@@ -109,7 +109,7 @@ export function MyAccount() {
 }
 
 /* ---------------- HR: accounts ---------------- */
-const EMPTY = { name: '', username: '', email: '', role: 'ST', position: 'student', dept: '', sectionIds: [], evaluatorGroupIds: [] };
+const EMPTY = { name: '', username: '', email: '', role: 'ST', accessRoleId: 'ST', position: 'student', dept: '', sectionIds: [], evaluatorGroupIds: [], evaluateeTypeIds: [] };
 
 const ClassBox = ({ s, on, onChange, where }) => <label className="inline"><input type="checkbox" checked={on} onChange={() => onChange(s.id)} /> {s.code} <span className="muted small">{s.subject}{where ? ` · ${where}` : ''}</span></label>;
 
@@ -117,9 +117,15 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
   const { db } = useApp();
   const [f, setF] = useState(initial);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
-  const setRole = (role) => {
+  const setRole = (accessRoleId) => {
+    const profile = db.accessRoles.find((r) => r.id === accessRoleId);
+    if (!profile) return;
+    const role = profile.template;
     const position = Object.keys(POSITIONS[role])[0];
-    setF((x) => ({ ...x, role, position, dept: needsDept(role) ? x.dept : '', sectionIds: role === 'ST' ? x.sectionIds : [], evaluatorGroupIds: defaultEvaluatorGroups(role, position) }));
+    setF((x) => {
+      const dept = needsDept(role) ? x.dept : '';
+      return { ...x, role, accessRoleId, position, dept, sectionIds: role === 'ST' ? x.sectionIds : [], evaluatorGroupIds: defaultEvaluatorGroups(role, position), evaluateeTypeIds: role === 'ST' ? [] : [targetType(db, { role, position, dept })].filter(Boolean) };
+    });
   };
   // this semester's classes of the department, and the classes of other departments they are in (general education)
   const [other, setOther] = useState(''); // another department whose classes are shown too
@@ -136,11 +142,22 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
     const currentDefaults = defaultEvaluatorGroups(x.role, x.position);
     const additional = (x.evaluatorGroupIds || []).filter((id) => !currentDefaults.includes(id));
     const evaluatorGroupIds = [...new Set([...defaultEvaluatorGroups(x.role, v), ...additional])];
-    return { ...x, position: v, dept: keep ? x.dept : (nursingDepts(db)[0]?.id || ''), sectionIds: keep ? x.sectionIds : [], evaluatorGroupIds };
+    const dept = keep ? x.dept : (nursingDepts(db)[0]?.id || '');
+    const oldType = targetType(db, { role: x.role, position: x.position, dept: x.dept });
+    const newType = targetType(db, { role: x.role, position: v, dept });
+    const evaluateeTypeIds = [...new Set([...(x.evaluateeTypeIds || []).filter((id) => id !== oldType), newType].filter(Boolean))];
+    return { ...x, position: v, dept, sectionIds: keep ? x.sectionIds : [], evaluatorGroupIds, evaluateeTypeIds };
+  });
+  const setDepartment = (dept) => setF((x) => {
+    const oldType = targetType(db, { role: x.role, position: x.position, dept: x.dept });
+    const newType = targetType(db, { role: x.role, position: x.position, dept });
+    return { ...x, dept, sectionIds: [], evaluateeTypeIds: [...new Set([...(x.evaluateeTypeIds || []).filter((id) => id !== oldType), newType].filter(Boolean))] };
   });
   const toggle = (id) => set('sectionIds', f.sectionIds.includes(id) ? f.sectionIds.filter((x) => x !== id) : [...f.sectionIds, id]);
   const toggleEvaluatorGroup = (id) => set('evaluatorGroupIds', (f.evaluatorGroupIds || []).includes(id) ? f.evaluatorGroupIds.filter((x) => x !== id) : [...(f.evaluatorGroupIds || []), id]);
   const groups = (db.evaluatorGroups || []).filter((g) => g.active !== false && g.id !== 'ST');
+  const evaluatees = evaluateeRoles(db).filter((r) => r.active !== false || (f.evaluateeTypeIds || []).includes(r.id));
+  const toggleEvaluateeRole = (id) => set('evaluateeTypeIds', (f.evaluateeTypeIds || []).includes(id) ? f.evaluateeTypeIds.filter((x) => x !== id) : [...(f.evaluateeTypeIds || []), id]);
   return (
     <div className="acc-form">
       <div className="row">
@@ -150,11 +167,11 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
       </div>
       <p className="muted">People sign in with this email. Only official UB addresses (ending in ubaguio.edu) are accepted.</p>
       <div className="row">
-        <label>Role<br /><Select value={f.role} onChange={setRole}>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></label>
+        <label>Access role<br /><Select value={f.accessRoleId || f.role} onChange={setRole}>{db.accessRoles.filter((r) => r.active !== false || r.id === f.accessRoleId).map((r) => <option key={r.id} value={r.id}>{r.name} — {ROLES[r.template]}</option>)}</Select></label>
         <label>Position<br /><Select value={f.position} onChange={setPosition}>{positions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></label>
         {needsDept(f.role) && (
           <label>Department<br />
-            <Select value={f.dept} onChange={(v) => setF((x) => ({ ...x, dept: v }))}>
+            <Select value={f.dept} onChange={setDepartment}>
               <option value="">Choose…</option>
               {deptChoices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
@@ -162,12 +179,19 @@ function AccountForm({ initial, onSave, onCancel, saveLabel }) {
         )}
       </div>
       {f.position === 'ci' && <p className="muted">Clinical Instructors are only in the School of Nursing, so only Nursing students evaluate them.</p>}
-      {f.position === 'ci' && !nursingDepts(db).length && <div className="note warn">Add the School of Nursing under Departments & offices first.</div>}
-      {['TP', 'NTP'].includes(f.role) && (
+      {f.position === 'ci' && !nursingDepts(db).length && <div className="note warn">Add the School of Nursing under Departments first.</div>}
+      {f.role !== 'ST' && (
         <div className="row">
-          <span className="muted">Evaluation role(s):</span>
+          <span className="muted">Can evaluate as:</span>
           {groups.map((g) => <label key={g.id} className="inline"><input type="checkbox" checked={(f.evaluatorGroupIds || []).includes(g.id)} onChange={() => toggleEvaluatorGroup(g.id)} /> {g.name}</label>)}
           {!groups.length && <span className="muted">No evaluator groups are configured yet.</span>}
+        </div>
+      )}
+      {f.role !== 'ST' && (
+        <div className="row">
+          <span className="muted">Can be evaluated as:</span>
+          {evaluatees.map((r) => <label key={r.id} className="inline"><input type="checkbox" checked={(f.evaluateeTypeIds || []).includes(r.id)} onChange={() => toggleEvaluateeRole(r.id)} /> {r.name}</label>)}
+          {!evaluatees.length && <span className="muted">No evaluatee roles are configured yet.</span>}
         </div>
       )}
       {f.role === 'ST' && f.dept && (
@@ -240,6 +264,181 @@ function StaffImport() {
   );
 }
 
+/** HR adds, renames and removes departments. The type decides which weights a teacher's result uses. */
+function Departments() {
+  const { db, act } = useApp();
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState('college');
+  const [msg, setMsg] = useState('');
+  const people = (id) => db.users.filter((u) => u.dept === id).length;
+  const inUse = (id) => people(id) > 0 || db.sections.some((s) => s.dept === id) || db.instruments.some((i) => i.dept === id);
+  const add = async () => {
+    setMsg('');
+    if (!name.trim()) return setMsg('Type the department name first.');
+    if (await act('addDepartment', { name, kind })) { setMsg(`${name.trim()} added.`); setName(''); }
+  };
+  return (
+    <Card title={`Departments (${db.departments.length})`}>
+      {db.departments.length === 0 && <div className="note warn"><b>Add your departments first.</b> Every student, teacher and staff member belongs to one.</div>}
+      {missingUbDepartments(db).length > 0 && (
+        <div className="row">
+          <button className="ghost" onClick={async () => { setMsg(''); const r = await act('addUbDepartments'); if (r) setMsg(`${r.added} University of Baguio department(s) added.`); }}>
+            Add the {missingUbDepartments(db).length} missing UB department(s)
+          </button>
+          <span className="muted">{missingUbDepartments(db).map((d) => d.id).join(', ')}</span>
+        </div>
+      )}
+      <div className="row">
+        <input className="wide" placeholder="Department name, e.g. School of Nursing" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <Select value={kind} onChange={setKind}><option value="college">College</option><option value="basic">Basic Education</option></Select>
+        <button onClick={add}>Add department</button>
+      </div>
+      {msg && <div className="note">{msg}</div>}
+      {db.departments.length > 0 && (
+        <table>
+          <thead><tr><th>Department</th><th>Type</th><th>People</th><th /></tr></thead>
+          <tbody>{newestFirst(db.departments).map((d) => (
+            <tr key={d.id}>
+              <td><SaveInput className="wide" value={d.name} onSave={(v) => act('updateDepartment', { deptId: d.id, name: v })} /></td>
+              <td><Select value={d.kind} onChange={(v) => act('updateDepartment', { deptId: d.id, kind: v })}><option value="college">College</option><option value="basic">Basic Education</option></Select></td>
+              <td>{people(d.id)}</td>
+              <td><button className="ghost" disabled={inUse(d.id)} title={inUse(d.id) ? 'People, classes or forms still belong to this department' : ''}
+                onClick={async () => { if (await ask(`Delete ${d.name}?`, 'This department is removed from the list.', { ok: 'Delete department', danger: true })) act('deleteDepartment', { deptId: d.id }); }}>Delete</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+      <p className="muted">Click a name to rename it. Department type supplies the starting evaluator groups and weights; HR can configure the approved scoring under Scoring &amp; calculation.</p>
+    </Card>
+  );
+}
+
+function EvaluatorGroups() {
+  const { db, act } = useApp();
+  const [name, setName] = useState('');
+  const [targetTypes, setTargetTypes] = useState([]);
+  const [evaluateeName, setEvaluateeName] = useState('');
+  const [evaluatorGroupIds, setEvaluatorGroupIds] = useState([]);
+  const [msg, setMsg] = useState('');
+  const toggle = (id) => setTargetTypes((xs) => xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]);
+  const toggleEvaluator = (id) => setEvaluatorGroupIds((xs) => xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]);
+  const add = async () => {
+    setMsg('');
+    if (!name.trim()) return setMsg('Enter a name for the evaluator group.');
+    if (!targetTypes.length) return setMsg('Choose at least one evaluated category.');
+    const result = await act('addEvaluatorGroup', { name, targetTypes });
+    if (result) { setMsg(`${result.name} added. Assign staff to this group under Accounts, then create its evaluation form under Forms.`); setName(''); setTargetTypes([]); }
+  };
+  const addEvaluatee = async () => {
+    setMsg('');
+    if (!evaluateeName.trim()) return setMsg('Enter a name for the evaluatee role.');
+    if (!evaluatorGroupIds.length) return setMsg('Choose at least one evaluator role.');
+    const result = await act('addEvaluateeRole', { name: evaluateeName, evaluatorGroupIds });
+    if (result) { setMsg(`${result.name} added. Assign people under Accounts, then create its forms and scoring rule.`); setEvaluateeName(''); setEvaluatorGroupIds([]); }
+  };
+  const targetsFor = (id) => Object.keys(db.rules).filter((tt) => Object.hasOwn(db.rules[tt], id));
+  const membersFor = (id) => db.users.filter((u) => evaluatorGroups(u).includes(id)).length;
+  const peopleFor = (id) => db.users.filter((u) => targetTypesOf(db, u).includes(id)).length;
+  const activeGroups = (db.evaluatorGroups || []).filter((g) => g.active !== false && g.id !== 'ST');
+  const activeTypes = evaluateeRoles(db).filter((r) => r.active !== false);
+  return (
+    <Card title="Evaluation roles">
+      <p className="muted">Create and manage who can evaluate and who can receive an evaluation. Assign people to either or both roles under Accounts. Roles used by forms or historical evaluations are archived rather than erased.</p>
+      <table>
+        <thead><tr><th>Evaluator role</th><th>Can evaluate</th><th>Assigned accounts</th><th>Status</th><th /></tr></thead>
+        <tbody>{(db.evaluatorGroups || []).map((g) => (
+          <tr key={g.id}>
+            <td>{g.id === 'ST' ? <b>{groupName(db, g.id)}</b> : <SaveInput value={g.name} onSave={(v) => act('updateEvaluatorGroup', { groupId: g.id, name: v })} />}<div className="muted small">{g.id}</div></td>
+            <td>{targetsFor(g.id).map((tt) => evaluateeRoleName(db, tt)).join(', ') || '—'}</td>
+            <td>{membersFor(g.id)}</td>
+            <td>{g.active === false ? 'Archived' : g.builtIn ? 'Built in' : 'Active'}</td>
+            <td>{g.id !== 'ST' && g.active === false && <button className="ghost" onClick={() => act('updateEvaluatorGroup', { groupId: g.id, active: true })}>Restore</button>}
+              {g.id !== 'ST' && g.active !== false && <button className="ghost" onClick={async () => {
+              if (await ask(`Archive ${g.name}?`, 'The role will no longer be used for new evaluations. Past assignments and results are kept.', { ok: 'Archive role', danger: true })) {
+                const result = await act('deleteEvaluatorGroup', { groupId: g.id });
+                if (result) setMsg(result.archived ? `${g.name} archived; its historical references are preserved.` : `${g.name} deleted because it was unused.`);
+              }
+            }}>Archive / delete</button>}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      <div className="row">
+        <input className="wide" placeholder="New evaluator role, e.g. Department Head" value={name} onChange={(e) => setName(e.target.value)} />
+        <button onClick={add}>Add evaluator role</button>
+      </div>
+      <div className="row">
+        <span className="muted">Can evaluate:</span>
+        {activeTypes.map((r) => <label key={r.id} className="inline"><input type="checkbox" checked={targetTypes.includes(r.id)} onChange={() => toggle(r.id)} /> {r.name}</label>)}
+      </div>
+      <h3 className="section-h">Evaluatee roles</h3>
+      <table>
+        <thead><tr><th>Role</th><th>Evaluated by</th><th>Assigned people</th><th>Status</th><th /></tr></thead>
+        <tbody>{evaluateeRoles(db).map((r) => (
+          <tr key={r.id}>
+            <td>{r.id === 'COLLEGE_FACULTY' ? <b>{r.name}</b> : <SaveInput value={r.name} onSave={(v) => act('updateEvaluateeRole', { roleId: r.id, name: v })} />}<div className="muted small">{r.id}</div></td>
+            <td>{Object.keys(db.rules[r.id] || {}).map((g) => groupName(db, g)).join(', ') || '—'}</td>
+            <td>{peopleFor(r.id)}</td>
+            <td>{r.active === false ? 'Archived' : r.builtIn ? 'Built in' : 'Active'}</td>
+            <td>{r.id !== 'COLLEGE_FACULTY' && r.active === false && <button className="ghost" onClick={() => act('updateEvaluateeRole', { roleId: r.id, active: true })}>Restore</button>}
+              {r.id !== 'COLLEGE_FACULTY' && r.active !== false && <button className="ghost" onClick={async () => {
+              if (await ask(`Archive ${r.name}?`, 'New tasks will stop using this role. Existing accounts, formulas, tasks, and results are preserved.', { ok: 'Archive role', danger: true })) {
+                const result = await act('deleteEvaluateeRole', { roleId: r.id });
+                if (result) setMsg(result.archived ? `${r.name} archived; historical references are preserved.` : `${r.name} deleted because it was unused.`);
+              }
+            }}>Archive / delete</button>}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      <div className="row">
+        <input className="wide" placeholder="New evaluatee role, e.g. Department Head" value={evaluateeName} onChange={(e) => setEvaluateeName(e.target.value)} />
+        <button onClick={addEvaluatee}>Add evaluatee role</button>
+      </div>
+      <div className="row">
+        <span className="muted">Evaluated by:</span>
+        {activeGroups.map((g) => <label key={g.id} className="inline"><input type="checkbox" checked={evaluatorGroupIds.includes(g.id)} onChange={() => toggleEvaluator(g.id)} /> {groupName(db, g.id)}</label>)}
+      </div>
+      {msg && <div className="note">{msg}</div>}
+    </Card>
+  );
+}
+
+function AccessRoles() {
+  const { db, act } = useApp();
+  const [name, setName] = useState('');
+  const [template, setTemplate] = useState('TP');
+  const [msg, setMsg] = useState('');
+  const add = async () => {
+    setMsg('');
+    if (!name.trim()) return setMsg('Enter a name for the access role.');
+    const result = await act('addAccessRole', { name, template });
+    if (result) { setMsg(`${result.name} added using the ${ROLES[result.template]} permission profile.`); setName(''); }
+  };
+  const assigned = (id) => db.users.filter((u) => u.accessRoleId === id).length;
+  return (
+    <Card title="Access roles">
+      <p className="muted">Each access role uses a predefined server-enforced permission profile. HR can create a clear label for a team, but cannot create arbitrary permissions or change a profile’s permission template. Student and built-in system profiles remain protected.</p>
+      <table><thead><tr><th>Access role</th><th>Permission profile</th><th>Assigned people</th><th>Status</th><th /></tr></thead>
+        <tbody>{db.accessRoles.map((r) => <tr key={r.id}>
+          <td>{r.builtIn ? <b>{accessRoleName(db, r.id)}</b> : <SaveInput value={r.name} onSave={(v) => act('updateAccessRole', { roleId: r.id, name: v })} />}</td>
+          <td>{ROLES[r.template]}</td><td>{assigned(r.id)}</td><td>{r.active === false ? 'Archived' : r.builtIn ? 'Built in' : 'Active'}</td>
+          <td>{!r.builtIn && r.active !== false && <button className="ghost" onClick={async () => {
+            if (await ask(`Archive ${r.name}?`, 'Accounts keep their current access. The role can no longer be assigned to new or edited accounts.', { ok: 'Archive role', danger: true })) {
+              const result = await act('deleteAccessRole', { roleId: r.id });
+              if (result) setMsg(result.archived ? `${r.name} archived; assigned accounts keep their existing permissions.` : `${r.name} deleted because it was unused.`);
+            }
+          }}>Archive / delete</button>}</td>
+        </tr>)}</tbody>
+      </table>
+      <div className="row">
+        <input className="wide" placeholder="New access role label" value={name} onChange={(e) => setName(e.target.value)} />
+        <Select value={template} onChange={setTemplate}>{Object.entries(ROLES).filter(([id]) => id !== 'ST').map(([id, label]) => <option key={id} value={id}>{label} permissions</option>)}</Select>
+        <button onClick={add}>Add access role</button>
+      </div>
+      {msg && <div className="note">{msg}</div>}
+    </Card>
+  );
+}
+
 export function Accounts() {
   const { db, user, act } = useApp();
   const [adding, setAdding] = useState(false);
@@ -281,7 +480,7 @@ export function Accounts() {
   };
 
   const s = q.trim().toLowerCase();
-  const list = newestFirst(db.users).filter((u) => (!role || u.role === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
+  const list = newestFirst(db.users).filter((u) => (!role || (u.accessRoleId || u.role) === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
     && (!s || u.name.toLowerCase().includes(s) || u.username.toLowerCase().includes(s) || (u.email || '').toLowerCase().includes(s)));
   const { rows, bar } = usePages(list, `${role}|${dept}|${showInactive}|${notYet}|${s}`, 10);
   const tabs = [['list', 'Accounts'], ['import', 'Import staff'], ['emails', 'Emails']];
@@ -301,7 +500,7 @@ export function Accounts() {
   if (person) {
     return (
       <Screen title={`Edit ${person.name}`} backTo={fromDept ? `Back to ${deptName(db, args.deptId)}` : 'All accounts'} onBack={close}>
-        <AccountForm initial={{ name: person.name, username: person.username, email: person.email || '', role: person.role, position: person.position, dept: person.dept || '', sectionIds: enrolled(person.id), evaluatorGroupIds: person.evaluatorGroupIds || evaluatorGroups(person) }}
+        <AccountForm initial={{ name: person.name, username: person.username, email: person.email || '', role: person.role, accessRoleId: person.accessRoleId || person.role, position: person.position, dept: person.dept || '', sectionIds: enrolled(person.id), evaluatorGroupIds: person.evaluatorGroupIds || evaluatorGroups(person), evaluateeTypeIds: targetTypesOf(db, person) }}
           onSave={update} onCancel={close} saveLabel="Save changes" />
       </Screen>
     );
@@ -314,6 +513,10 @@ export function Accounts() {
         <b>Most student and teacher accounts are created when you import a class list.</b> Use this page for one person at a time, or to update a name, or reset a password. A new account's first password is the person's ID (student number or username); an email tells them, and they must create their own password at the first sign-in.
       </div>
 
+      <Departments />
+      <AccessRoles />
+      <EvaluatorGroups />
+
       {temp && <TempPasswordNote info={temp} onClose={() => setTemp(null)} />}
       {msg && <div className="note">{msg}</div>}
 
@@ -323,7 +526,7 @@ export function Accounts() {
       {tab === 'list' && <Card title={`Accounts (${list.length})`} actions={<button onClick={() => { setAdding(true); setTemp(null); setMsg(''); }}>+ New account</button>}>
         <div className="row">
           <input placeholder="Search name, username or email" aria-label="Search accounts by name, username or email" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select value={role} onChange={setRole} aria-label="Filter by role"><option value="">All roles</option>{Object.entries(ROLES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <Select value={role} onChange={setRole} aria-label="Filter by role"><option value="">All roles</option>{(db.accessRoles || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
           <Select value={dept} onChange={setDept} aria-label="Filter by department"><option value="">All departments</option>{db.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
           <label className="inline muted"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show deactivated</label>
           <label className="inline muted"><input type="checkbox" checked={notYet} onChange={(e) => setNotYet(e.target.checked)} /> Only not signed in yet ({db.users.filter((u) => u.active && u.mustChangePassword).length})</label>
@@ -336,7 +539,7 @@ export function Accounts() {
               <tr key={u.id} className={u.active ? '' : 'inactive'}>
                 <td><span className="who-cell"><Avatar name={u.name} size={30} />{u.name}{u.id === user.id && <span className="muted"> (you)</span>}</span></td>
                 <td><code>{u.username}</code><br /><span className="muted">{u.email}</span></td>
-                <td>{POSITIONS[u.role]?.[u.position] || u.position}<br /><span className="muted">{ROLES[u.role]}</span></td>
+                <td>{POSITIONS[u.role]?.[u.position] || u.position}<br /><span className="muted">{accessRoleName(db, u.accessRoleId || u.role)}</span></td>
                 <td>{u.dept ? deptName(db, u.dept) : '—'}</td>
                 <td>
                   {!u.active ? <Badge kind="overdue">deactivated</Badge>

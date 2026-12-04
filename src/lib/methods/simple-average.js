@@ -1,11 +1,11 @@
-// Simple average: every group counts the same.  F = (ST + DEAN + CHAIR) / 3
+// Average each evaluator group's mean equally to produce one overall score.
 import { andList, num } from './util.js';
 
 export default {
   id: 'AVERAGE',
   version: 1,
-  label: 'Count every group the same',
-  help: 'Example: Students, Dean and Program Chair added, then divided by 3 (simple average).',
+  label: 'Average group means into one overall score',
+  help: "Each evaluator group's mean counts equally toward one overall score. This differs from reporting each group's result separately.",
   usesWeights: false,
   equalShares: true,
   missingRules: ['REWEIGHT', 'INVALIDATE', 'ZERO', 'SUBSTITUTE_MEAN'],

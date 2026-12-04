@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import { topicsOf, summarizeTopics, TOPICS } from '../lib/comments';
 import {
-  TARGET_TYPES, computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
+  computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
   itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax, plural, commentsByForm,
+  targetType, evaluateeRoleName, sectionStatsByRole,
 } from '../lib/logic';
 import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs } from '../ui';
 import { ReleaseSteps } from './Overview';
 import { UbPrints, CommentText, SummarySheet as Sheet, ratingWord as rw, twoDp, UbPacket } from './CompReport';
 import { FollowUp } from './Plans';
 
-export const STATUS_TEXT = { complete: 'Complete', reweighted: 'Complete (a group had no rating)', incomplete: 'No valid result yet', 'weights-missing': 'Weights not set' };
+export const STATUS_TEXT = { complete: 'Complete', reweighted: 'Complete (a group had no rating)', incomplete: 'No valid result yet', 'weights-missing': 'Weights not set', separate: 'Separate evaluator-group results' };
 
 export function visiblePeriods(db, user) {
   return db.periods.filter((p) => canSeeAll(user, p));
@@ -91,6 +92,7 @@ function missingSentence(res, db) {
 
 export function Computation({ res, db }) {
   const f = res.formula || {};
+  const separate = res.status === 'separate';
   // results stored before the whole formula was kept: rebuild the sentence from the breakdown
   const shownF = f.components ? f : { method: f.method, components: res.breakdown?.map((b) => ({ group: b.group, weight: b.weight })) || [], expression: '' };
   const points = res.breakdown?.some((b) => b.share && b.contribution != null); // only sums have "points" per group
@@ -98,7 +100,13 @@ export function Computation({ res, db }) {
     <details className="source computation">
       <summary>How this rating was computed</summary>
       <p><b>{formulaWords(shownF, Object.fromEntries((db.evaluatorGroups || []).map((g) => [g.id, g.name])))}</b></p>
-      {res.breakdown?.length > 0 && f.method !== 'CUSTOM' && (
+      {separate && res.breakdown?.length > 0 && (
+        <table>
+          <thead><tr><th>Evaluator group</th><th>Separate average result</th></tr></thead>
+          <tbody>{res.breakdown.map((b) => <tr key={b.group}><td>{groupName(db, b.group)}</td><td>{fmt(res.groupResults?.[b.group])}</td></tr>)}</tbody>
+        </table>
+      )}
+      {!separate && res.breakdown?.length > 0 && f.method !== 'CUSTOM' && (
         <table>
           <thead><tr><th>Group</th><th>Rating</th><th>Counts for</th>{points && <th>Points</th>}</tr></thead>
           <tbody>{res.breakdown.map((b) => <tr key={b.group}><td>{groupName(db, b.group)}</td><td>{b.score == null ? <span className="muted">no rating</span> : b.score.toFixed(2)}</td><td>{b.share ? `${+(b.share * 100).toFixed(1)}%` : '—'}</td>{points && <td>{b.share && b.contribution != null ? b.contribution.toFixed(2) : '—'}</td>}</tr>)}
@@ -114,36 +122,40 @@ export function Computation({ res, db }) {
 }
 
 export function ResultCard({ res, db, periodId, own = false }) {
-  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId);
-  const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => s.section.id));
-  const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(t.sectionId)));
-  const shown = hasFinal(res), top = periodMax(db, periodId);
+  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === res.targetId && (t.targetType || targetType(db, res.target)) === res.type);
+  const validSecs = new Set(res.sections.filter((s) => s.valid).map((s) => `${s.section.id}|${s.targetRole || res.type}`));
+  const groupTasks = (g) => tasks.filter((t) => t.group === g && (g !== 'ST' || validSecs.has(`${t.sectionId}|${t.targetType || res.type}`)));
+  const shown = hasFinal(res), separate = res.status === 'separate', top = periodMax(db, periodId);
   return (
     <div className="result">
       <div className="result-head">
         {!own && <Avatar name={res.target.name} size={44} />}
         <div className="result-who">
           {!own && <b>{res.target.name}</b>}
-          <span className="muted">{TARGET_TYPES[res.type]} · {deptName(db, res.dept)}</span>
+          <span className="muted">{evaluateeRoleName(db, res.type)} · {deptName(db, res.dept)}</span>
         </div>
         <div className={`score-box ${shown ? '' : 'none'}`}>
-          <span className="score-num">{shown ? fmt(res.final) : '—'}</span>
-          <span className="muted">{res.status === 'complete' ? `final score / ${top}` : res.status === 'reweighted' ? `final score / ${top} · one group had no rating` : STATUS_TEXT[res.status]}</span>
+          <span className="score-num">{separate ? 'Separate' : shown ? fmt(res.final) : '—'}</span>
+          <span className="muted">{separate ? 'No overall score is calculated' : res.status === 'complete' ? `final score / ${top}` : res.status === 'reweighted' ? `final score / ${top} · one group had no rating` : STATUS_TEXT[res.status]}</span>
           {shown && res.margin && <span className="score-margin" title="95% margin of error: the rating would very likely stay in this range if other students of the same classes had answered">{res.margin.moe < 0.005 ? 'exact: everyone answered' : `± ${res.margin.moe.toFixed(2)} · ${res.margin.confidence.toLowerCase()} confidence`}</span>}
         </div>
       </div>
       {shown && res.margin?.nearBand && <div className="note small">Close to a band limit: with its margin of error ({res.margin.low.toFixed(2)} to {res.margin.high.toFixed(2)}) this rating could be <b>{res.margin.nearBand[0]}</b> or <b>{res.margin.nearBand[1]}</b>. Read it with care before deciding on rewards or support.</div>}
       {res.status === 'reweighted' && <div className="note">{missingSentence(res, db)}</div>}
+      {separate && <div className="note">Each evaluator group's mean is reported independently. Results are not combined into an overall score.</div>}
       {res.status === 'incomplete' && <div className="note warn">No final score yet: {res.steps?.[0] || 'none of the evaluator groups has a valid result yet.'}</div>}
       {res.status === 'weights-missing' && <div className="note warn">No final score yet. HR has not set the weight for: {res.missingW.map((g) => groupName(db, g)).join(', ')}.</div>}
       <div className="group-rows">
-        {Object.entries(res.groups).map(([g, v]) => (
-          <div key={g} className="meter-row big">
-            <span><b>{groupName(db, g)}</b> <span className="muted">{v.weight == null ? (res.formula?.method === 'CUSTOM' ? 'in the custom formula' : 'weight not set') : `counts ${v.weight}%`} · {v.responded}/{v.required} responses{v.score != null && v.moe != null ? (v.moe === 0 ? ' · everyone answered' : ` · ± ${v.moe.toFixed(2)}`) : ''}</span></span>
-            <Meter value={v.score == null ? 0 : v.score / top} tone="brand" />
-            <b>{fmt(v.score)}</b>
-          </div>
-        ))}
+        {Object.entries(res.groups).map(([g, v]) => {
+          const score = separate ? v.result : v.score;
+          return (
+            <div key={g} className="meter-row big">
+            <span><b>{groupName(db, g)}</b> <span className="muted">{separate ? 'separate result' : v.weight == null ? (res.formula?.method === 'CUSTOM' ? 'in the custom formula' : 'weight not set') : `counts ${v.weight}%`} · {v.responded}/{v.required} responses{v.score != null && v.moe != null ? (v.moe === 0 ? ' · everyone answered' : ` · ± ${v.moe.toFixed(2)}`) : ''}</span></span>
+            <Meter value={score == null ? 0 : score / top} tone="brand" />
+            <b>{fmt(score)}</b>
+            </div>
+          );
+        })}
       </div>
       <Computation res={res} db={db} />
       {res.sections.length > 0 && (
@@ -151,9 +163,9 @@ export function ResultCard({ res, db, periodId, own = false }) {
           <thead><tr><th>Class</th><th>Students answered</th><th>Result</th><th>Score</th></tr></thead>
           <tbody>
             {res.sections.map((x) => (
-              <tr key={x.section.id}>
+              <tr key={`${x.section.id}|${x.targetRole || res.type}`}>
                 <td>{x.section.code} <span className="muted">{x.section.subject}</span></td>
-                <td><div className="meter-row"><Meter value={x.rate} mark={0.5} /><span>{x.responded}/{x.required} <span className="muted">(needs {x.needed})</span></span></div></td>
+                <td><div className="meter-row"><Meter value={x.rate} mark={x.required ? x.needed / x.required : 0} /><span>{x.responded}/{x.required} <span className="muted">(needs {x.needed})</span></span></div></td>
                 <td>{x.valid ? <Badge kind="completed">counted</Badge> : <Badge kind="overdue">left out (not enough answers)</Badge>}</td><td>{fmt(x.score)}</td>
               </tr>
             ))}
@@ -162,7 +174,7 @@ export function ResultCard({ res, db, periodId, own = false }) {
       )}
       <div className="item-reports">
         {res.sections.filter((s) => s.valid).map((s) => {
-          const ts = tasks.filter((t) => t.sectionId === s.section.id);
+          const ts = tasks.filter((t) => t.sectionId === s.section.id && (t.targetType || res.type) === res.type);
           return (
             <details key={s.section.id}><summary>Results per question · {s.section.code} {s.section.subject} <span className="muted">({s.responded} students)</span></summary>
               <ItemTable rows={itemStats(ts, policyFor(db, periodId).lowItem, periodMax(db, periodId))} criteria={db.criteria} categoryOf={categoryLookup(db, ts)} />
@@ -186,17 +198,19 @@ export function ResultCard({ res, db, periodId, own = false }) {
 
 /** FR16: department-wide per-item summary: the department, number of respondents and results per item. */
 export function DeptSummary({ db, periodId, dept }) {
-  const people = new Set(targetsInDept(db, periodId, dept).map((u) => u.id));
+  const results = computeAll(db, periodId).filter((r) => r.dept === dept);
+  const people = new Set(results.map((r) => r.targetId));
   const tasks = db.tasks.filter((t) => t.periodId === periodId && people.has(t.targetId));
-  const valid = countedSections(db, periodId);
-  const counted = tasks.filter((t) => t.group !== 'ST' || valid.has(t.sectionId));
+  const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, periodId, s.id)
+    .filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
+  const counted = tasks.filter((t) => t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`));
   const groups = [...new Set(counted.map((t) => t.group))];
   const [gSel, setG] = useState('');
   const g1 = groups.includes(gSel) ? gSel : groups[0];
   const respondents = counted.filter((t) => t.response).length;
-  const results = computeAll(db, periodId).filter((r) => r.dept === dept);
   const withScore = results.filter(hasFinal);
   const avg = withScore.length ? withScore.reduce((a, r) => a + r.final, 0) / withScore.length : null;
+  const separateCount = results.filter((r) => r.status === 'separate').length;
   return (
     <div className="dept-summary">
       <Stats>
@@ -204,6 +218,7 @@ export function DeptSummary({ db, periodId, dept }) {
         <Stat icon="check" label="Total respondents" value={respondents} sub="evaluations counted" tone="good" />
         <Stat icon="star" label="Average final score" value={fmt(avg)} sub={`${withScore.length} with a final score`} />
       </Stats>
+      {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results; they are not included in the average final score.</p>}
       {groups.length === 0 && <Empty icon="report" title="No evaluations for this department in this period" />}
       <Tabs tabs={groups.map((g) => [g, groupName(db, g)])} value={g1} onChange={setG} label="Evaluator group" />
       {groups.map((g) => {
@@ -392,7 +407,7 @@ const commentWords = (c) => {
 };
 
 /** The formal printout of a Reports tab (only on paper / PDF): UB header + a bordered table. */
-function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, selected }) {
+function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, selected, selectedType }) {
   const pol = policyFor(db, pid);
   const ratingWord = (x, ntp = false) => rw(x, ntp, pol);
   const ntpOf = (r) => String(r.type).startsWith('NTP');
@@ -402,7 +417,7 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
     sheet = <Sheet policy={pol} title="Evaluation Summary of Personnel" period={period}
       info={[['Personnel evaluated', all.length], ['With a final rating', all.filter(hasFinal).length]]}
       sections={[{ columns: ['Name', 'Type', 'Department', 'Final rating', 'Interpretation', 'Remarks'],
-        rows: all.map((r) => [r.target.name.toUpperCase(), TARGET_TYPES[r.type], deptName(db, r.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
+        rows: all.map((r) => [r.target.name.toUpperCase(), evaluateeRoleName(db, r.type), deptName(db, r.dept), twoDp(r.final), ratingWord(r.final, ntpOf(r)), remark(r)]) }]} />;
   } else if (tab === 'subject') {
     sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Subject" period={period}
       sections={[{ columns: ['Subject', 'Sections', 'Counted sections', 'Average rating', 'Interpretation'],
@@ -413,23 +428,25 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
         }) }]} />;
   } else if (tab === 'section') {
     sheet = <Sheet policy={pol} title="Faculty Evaluation Summary per Section" period={period}
-      info={[['Rule', `A class counts when ${ruleWords(policyFor(db, pid))} answered`]]}
-      sections={[{ columns: ['Section', 'Subject', 'Faculty', 'Respondents', 'Response rate', 'Result', 'Rating', 'Interpretation'],
-        rows: secRows.map((s) => [s.section.code, s.section.subject, userById(db, s.section.facultyId)?.name.toUpperCase(), `${s.responded} of ${s.required}`, pct(s.rate), s.valid ? 'Counted' : 'Excluded', twoDp(s.score), s.valid ? ratingWord(s.score) : '—']) }]} />;
+      info={[['Rule', 'Each evaluatee role uses its saved participation threshold; required counts are shown per class.']]}
+      sections={[{ columns: ['Section', 'Subject', 'Faculty', 'Evaluatee role', 'Respondents', 'Response rate', 'Result', 'Rating', 'Interpretation'],
+        rows: secRows.map((s) => [s.section.code, s.section.subject, userById(db, s.section.facultyId)?.name.toUpperCase(), evaluateeRoleName(db, s.targetRole), `${s.responded} of ${s.required}`, pct(s.rate), s.valid ? 'Counted' : 'Excluded', twoDp(s.score), s.valid ? ratingWord(s.score) : '—']) }]} />;
   } else if (tab === 'department') {
-    const people = new Set(targetsInDept(db, pid, dept).map((u) => u.id));
-    const valid = countedSections(db, pid);
-    const counted = db.tasks.filter((t) => t.periodId === pid && people.has(t.targetId) && (t.group !== 'ST' || valid.has(t.sectionId)));
     const results = all.filter((r) => r.dept === dept);
+    const people = new Set(results.map((r) => r.targetId));
+    const valid = new Set(db.sections.filter((s) => s.dept === dept).flatMap((s) => sectionStatsByRole(db, pid, s.id)
+      .filter((st) => st.valid).map((st) => `${s.id}|${st.targetRole}`)));
+    const counted = db.tasks.filter((t) => t.periodId === pid && people.has(t.targetId)
+      && (t.group !== 'ST' || valid.has(`${t.sectionId}|${t.targetType || targetType(db, userById(db, t.targetId))}`)));
     const withScore = results.filter(hasFinal);
     const avg = withScore.length ? withScore.reduce((a, r) => a + r.final, 0) / withScore.length : null;
     // one table per evaluator group and form (e.g. the Program Chair rates the Dean and the faculty on different forms)
     const answered = counted.filter((t) => t.response);
-    const keyOf = (t) => t.group + '|' + (formOfTask(db, t)?.id || '');
+    const keyOf = (t) => `${t.targetType || targetType(db, userById(db, t.targetId))}|${t.group}|${formOfTask(db, t)?.id || ''}`;
     const groupSections = [...new Set(answered.map(keyOf))].map((k) => {
       const ts = answered.filter((t) => keyOf(t) === k);
       const g = ts[0].group;
-      const kinds = [...new Set(ts.map((t) => TARGET_TYPES[personIn(db, pid, userById(db, t.targetId)).type]))].join(', ');
+      const kinds = [...new Set(ts.map((t) => evaluateeRoleName(db, t.targetType || targetType(db, userById(db, t.targetId)))))].join(', ');
       const catOf = categoryLookup(db, ts);
       const order = catOf?.order || {};
       const stats = itemStats(ts, policyFor(db, pid).lowItem, periodMax(db, pid)).sort((a, b) => (order[a.criterionId] ?? 999) - (order[b.criterionId] ?? 999));
@@ -453,8 +470,8 @@ function FormalPrint({ tab, db, pid, period, all, secRows, bySubject, dept, sele
         rows: [...g.items].sort((a, b) => name(a).localeCompare(name(b))).map((t) => [name(t).toUpperCase(), commentWords(t.response.comment)]) }))} />;
   } else if (tab === 'individual' && selected) {
     // one person: UB's own printouts (Comprehensive, Performance Evaluation sheets, Verbatim)
-    const res = computeTarget(db, pid, selected);
-    return <div className="print-only"><div className="ub-mine"><UbPacket db={db} period={period} res={res} ctrl={all.findIndex((r) => r.targetId === selected) + 1} what="all" /></div></div>;
+    const res = computeTarget(db, pid, selected, { targetType: selectedType });
+    return <div className="print-only"><div className="ub-mine"><UbPacket db={db} period={period} res={res} ctrl={all.findIndex((r) => r.targetId === selected && r.type === selectedType) + 1} what="all" /></div></div>;
   }
   return sheet && <div className="print-only sum-print">{sheet}</div>;
 }
@@ -468,12 +485,15 @@ export default function Reports() {
   const [pidSel, setPid] = useState(args.periodId || periods[periods.length - 1]?.id);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
   const [tab, setTab] = useState(args.tab || (user.role === 'HR' ? 'ubprint' : 'overall'));
-  const [tid, setTid] = useState('');
+  const [resultKey, setResultKey] = useState('');
   const [deptSel, setDept] = useState(db.departments[0]?.id);
   const dept = db.departments.some((d) => d.id === deptSel) ? deptSel : db.departments[0]?.id;
   const all = useMemo(() => (pid ? computeAll(db, pid) : []), [db, pid]);
   const period = db.periods.find((p) => p.id === pid);
-  const selected = tid || all[0]?.targetId;
+  const keyOfResult = (r) => `${r.targetId}|${r.type}`;
+  const selectedResult = all.find((r) => keyOfResult(r) === resultKey) || all[0];
+  const selected = selectedResult?.targetId;
+  const selectedType = selectedResult?.type;
   // FR20: opening a person's result or a department summary is recorded in the audit log
   useEffect(() => {
     if (tab === 'individual' && selected && pid) act('logView', { periodId: pid, targetId: selected, what: 'individual' });
@@ -481,7 +501,7 @@ export default function Reports() {
   }, [tab, selected, dept, pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!periods.length) return <Card><Empty icon="clock" title="No results released to you yet">Results appear here after HR closes a period and releases them.</Empty></Card>;
-  const secRows = db.sections.map((s) => sectionStats(db, pid, s.id)).filter((s) => s.required);
+  const secRows = db.sections.flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
   const bySubject = {};
   secRows.forEach((s) => { (bySubject[s.section.subject] ||= []).push(s); });
   const tabs = [['overall', 'Overall'], ['subject', 'Per subject'], ['section', 'Per section'], ['individual', 'Individual report'], ['department', 'Department summary']];
@@ -492,6 +512,7 @@ export default function Reports() {
   const withFinal = all.filter(hasFinal);
   const avg = withFinal.length ? withFinal.reduce((x, y) => x + y.final, 0) / withFinal.length : null;
   const invalid = secRows.filter((x) => !x.valid).length;
+  const separateCount = all.filter((r) => r.status === 'separate').length;
 
   return (
     <>
@@ -506,18 +527,19 @@ export default function Reports() {
       <Stat icon="users" label="With a final score" value={`${withFinal.length} / ${all.length}`} sub={`${all.filter((r) => r.status === 'reweighted').length} computed without one group (no rating)`} />
       <Stat icon="chart" label="Classes excluded" value={`${invalid} / ${secRows.length}`} sub="not enough students answered" tone={invalid ? 'warn' : ''} />
     </Stats>
+    {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results. They are not combined or included in the average final score.</p>}
     <Card actions={tab !== 'ubprint' && <PrintButton label={tab === 'individual' ? 'Print UB report' : 'Print'} />}>
       <Tabs tabs={tabs} value={tab} onChange={setTab} label="Parts of this page" />
       {tab !== 'ubprint' && !FORMAL_TABS.includes(tab) && <h3 className="print-only">evalU · {period.name} · {tabs.find((t) => t[0] === tab)?.[1]}</h3>}
-      {FORMAL_TABS.includes(tab) && <FormalPrint tab={tab} db={db} pid={pid} period={period} all={all} secRows={secRows} bySubject={bySubject} dept={dept} selected={selected} />}
+      {FORMAL_TABS.includes(tab) && <FormalPrint tab={tab} db={db} pid={pid} period={period} all={all} secRows={secRows} bySubject={bySubject} dept={dept} selected={selected} selectedType={selectedType} />}
       <div className={FORMAL_TABS.includes(tab) ? 'no-print' : undefined}>
       {tab === 'overall' && (
         <table>
-          <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score</th><th>Status</th></tr></thead>
+          <thead><tr><th>Name</th><th>Type</th><th>Department</th><th>Final score / group results</th><th>Status</th></tr></thead>
           <tbody>{all.map((r) => (
-            <tr key={r.targetId}><td><button className="link" onClick={() => { setTid(r.targetId); setTab('individual'); }}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td><td>{deptName(db, r.dept)}</td>
-              <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td>
-              <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind="pending">{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
+            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => { setResultKey(keyOfResult(r)); setTab('individual'); }}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td><td>{deptName(db, r.dept)}</td>
+              <td>{r.status === 'separate' ? <span>{Object.entries(r.groupResults || {}).map(([g, score]) => `${groupName(db, g)}: ${fmt(score)}`).join(' · ') || 'No group results yet'}</span> : <div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div>}</td>
+              <td>{r.status === 'complete' ? <Badge kind="completed">complete</Badge> : r.status === 'reweighted' ? <Badge kind="info">over {r.basis}%</Badge> : <Badge kind={r.status === 'separate' ? 'info' : 'pending'}>{STATUS_TEXT[r.status].toLowerCase()}</Badge>}</td></tr>
           ))}</tbody>
         </table>
       )}
@@ -532,17 +554,17 @@ export default function Reports() {
       )}
       {tab === 'section' && (
         <table>
-          <thead><tr><th>Section</th><th>Faculty</th><th>Responded</th><th>Rate</th><th>Result</th><th>Score</th></tr></thead>
+          <thead><tr><th>Section</th><th>Faculty</th><th>Evaluatee role</th><th>Responded</th><th>Rate</th><th>Result</th><th>Score</th></tr></thead>
           <tbody>{secRows.map((s) => (
-            <tr key={s.section.id}><td>{s.section.code}</td><td>{userById(db, s.section.facultyId).name}</td><td><div className="meter-row"><Meter value={s.rate} mark={0.5} /><span>{s.responded}/{s.required} <span className="muted">(needs {s.needed})</span></span></div></td><td>{pct(s.rate)}</td>
+            <tr key={`${s.section.id}|${s.targetRole}`}><td>{s.section.code}</td><td>{userById(db, s.section.facultyId)?.name}</td><td>{evaluateeRoleName(db, s.targetRole)}</td><td><div className="meter-row"><Meter value={s.rate} mark={s.required ? s.needed / s.required : 0} /><span>{s.responded}/{s.required} <span className="muted">(needs {s.needed})</span></span></div></td><td>{pct(s.rate)}</td>
               <td>{s.valid ? <Badge kind="completed">counted</Badge> : <Badge kind="overdue">excluded</Badge>}</td><td>{fmt(s.score)}</td></tr>
           ))}</tbody>
         </table>
       )}
       {tab === 'individual' && (
         <>
-          <label className="inline no-print"><span className="muted">Person</span> <Select value={selected} onChange={setTid}>{all.map((r) => <option key={r.targetId} value={r.targetId}>{r.target.name}</option>)}</Select></label>
-          {selected && <ResultCard res={computeTarget(db, pid, selected)} db={db} periodId={pid} />}
+          <label className="inline no-print"><span className="muted">Person</span> <Select value={selectedResult ? keyOfResult(selectedResult) : ''} onChange={setResultKey}>{all.map((r) => <option key={keyOfResult(r)} value={keyOfResult(r)}>{r.target.name} — {evaluateeRoleName(db, r.type)}</option>)}</Select></label>
+          {selected && <ResultCard res={computeTarget(db, pid, selected, { targetType: selectedType })} db={db} periodId={pid} />}
         </>
       )}
       {tab === 'department' && (
@@ -570,10 +592,12 @@ export function DeptResults() {
   const args = useNavArgs();
   const [pidSel, setPid] = useState(args.periodId || periods[periods.length - 1]?.id);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
-  const [tid, setTid] = useState('');
+  const [resultKey, setResultKey] = useState('');
   const people = useMemo(() => (pid ? computeAll(db, pid).filter((r) => r.dept === user.dept && r.targetId !== user.id) : []), [db, pid, user]);
   const requests = db.requests.filter((r) => r.headId === user.id);
-  const selected = tid || '';
+  const keyOfResult = (r) => `${r.targetId}|${r.type}`;
+  const selectedResult = people.find((r) => keyOfResult(r) === resultKey);
+  const selected = selectedResult?.targetId || '';
   const tabs = [['summary', 'Department summary'], ['people', 'Individual results'], ['plans', 'Development plans'], ...(requests.length ? [['requests', `Released on request (${requests.length})`]] : [])];
   const [tab, setTab] = useTab(tabs, 'summary');
   useEffect(() => { if (pid) act('logView', { periodId: pid, what: 'department' }); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -581,13 +605,18 @@ export function DeptResults() {
   if (!periods.length) return <Card><Empty icon="clock" title="No department results released yet">Department results appear after HR releases a period to faculty.</Empty></Card>;
   return (
     <>
-      <div className="row between no-print"><Tabs tabs={tabs} value={tab} onChange={setTab} />{tab !== 'requests' && <PeriodPicker periods={periods} value={pid} onChange={(v) => { setPid(v); setTid(''); }} />}</div>
+      <div className="row between no-print"><Tabs tabs={tabs} value={tab} onChange={setTab} />{tab !== 'requests' && <PeriodPicker periods={periods} value={pid} onChange={(v) => { setPid(v); setResultKey(''); }} />}</div>
       {tab === 'requests' && (
         <Card title="Results released to you on request">
           <p className="muted">These results were requested by another office and released to you, as HRMC policy requires. Any further release is your responsibility.</p>
           <table><thead><tr><th>When</th><th>Results of</th><th>Period</th><th>Requested by</th><th /></tr></thead>
             <tbody>{requests.map((r) => <tr key={r.id}><td>{new Date(r.at).toLocaleDateString()}</td><td>{userById(db, r.targetId)?.name}</td><td>{db.periods.find((p) => p.id === r.periodId)?.name}</td><td>{r.office}</td>
-              <td><button className="ghost" onClick={() => { setPid(r.periodId); setTid(r.targetId); setTab('people'); }}>Open</button></td></tr>)}</tbody></table>
+              <td><button className="ghost" onClick={() => {
+                setPid(r.periodId);
+                const match = computeAll(db, r.periodId).find((x) => x.targetId === r.targetId);
+                if (match) setResultKey(keyOfResult(match));
+                setTab('people');
+              }}>Open</button></td></tr>)}</tbody></table>
         </Card>
       )}
       {tab === 'summary' && <Card title={`Department summary · ${deptName(db, user.dept)}`} actions={<PrintButton />}>
@@ -598,11 +627,11 @@ export function DeptResults() {
         <table>
           <thead><tr><th>Name</th><th>Type</th><th>Final score</th><th>Status</th></tr></thead>
           <tbody>{people.map((r) => (
-            <tr key={r.targetId}><td><button className="link" onClick={() => setTid(r.targetId)}>{r.target.name}</button></td><td>{TARGET_TYPES[r.type]}</td>
+            <tr key={keyOfResult(r)}><td><button className="link" onClick={() => setResultKey(keyOfResult(r))}>{r.target.name}</button></td><td>{evaluateeRoleName(db, r.type)}</td>
               <td><div className="meter-row"><Meter value={r.final == null ? 0 : r.final / periodMax(db, pid)} tone="brand" /><b>{fmt(r.final)}</b></div></td><td>{STATUS_TEXT[r.status]}</td></tr>
           ))}</tbody>
         </table>
-        {selected && people.some((r) => r.targetId === selected) && <ResultCard res={computeTarget(db, pid, selected)} db={db} periodId={pid} />}
+        {selectedResult && <ResultCard res={computeTarget(db, pid, selected, { targetType: selectedResult.type })} db={db} periodId={pid} />}
       </Card>}
     </>
   );

@@ -188,10 +188,10 @@ const HEADS_FIRST = ['DEAN', 'PRIN', 'NTPHEAD', 'CHAIR', 'APRIN', 'SHEAD'];
  * formula and the groups HR made too) that have nobody to rate them. Students are checked with the class lists.
  */
 export function deptWarnings(db, d) {
-  const staff = db.users.filter((u) => active(u) && u.dept === d.id && u.role !== 'ST').map((u) => ({ id: u.id, type: targetType(db, u), groups: groupsOf(db, u) }));
+  const staff = db.users.filter((u) => active(u) && u.dept === d.id && u.role !== 'ST').map((u) => ({ id: u.id, types: targetTypesOf(db, u), groups: groupsOf(db, u) }));
   const missing = new Map(); // group -> { whom, one: somebody is in the group, but only to be rated }
-  for (const tt of Object.keys(TARGET_TYPES)) {
-    const rated = staff.filter((u) => u.type === tt);
+  for (const { id: tt } of evaluateeRoles(db).filter((r) => r.active !== false)) {
+    const rated = staff.filter((u) => u.types.includes(tt));
     if (!rated.length) continue;
     const f = formulaFor(db, null, tt, d.id), usesWeights = methodOf(f.method, f.methodVersion ?? 1)?.usesWeights;
     for (const c of f.components) {
@@ -199,7 +199,7 @@ export function deptWarnings(db, d) {
       const raters = staff.filter((u) => u.groups.includes(c.group));
       if (raters.some((r) => rated.some((u) => u.id !== r.id))) continue;
       const x = missing.get(c.group) || missing.set(c.group, { whom: [], other: false }).get(c.group);
-      x.whom.push(`${TARGET_TYPES[tt]}${usesWeights && Number(c.weight) > 0 ? ` (${c.weight}%)` : ''}`);
+      x.whom.push(`${evaluateeRoleName(db, tt)}${usesWeights && Number(c.weight) > 0 ? ` (${c.weight}%)` : ''}`);
       if (raters.length) x.other = true;
     }
   }
@@ -211,9 +211,21 @@ export function deptWarnings(db, d) {
  * warnings: the raters who would then be missing.
  */
 export function typeChange(db, d, kind) {
-  const then = { ...db, departments: db.departments.map((x) => (x.id === d.id ? { ...x, kind } : x)) };
+  const from = d.kind === 'basic' ? 'BASICED_TEACHER' : 'COLLEGE_FACULTY';
+  const to = kind === 'basic' ? 'BASICED_TEACHER' : 'COLLEGE_FACULTY';
+  const then = {
+    ...db,
+    departments: db.departments.map((x) => (x.id === d.id ? { ...x, kind } : x)),
+    users: db.users.map((u) => {
+      if (u.dept !== d.id || u.role !== 'TP' || u.position !== 'faculty' || !Array.isArray(u.evaluateeTypeIds) || !u.evaluateeTypeIds.includes(from)) return u;
+      return { ...u, evaluateeTypeIds: [...new Set(u.evaluateeTypeIds.map((id) => id === from ? to : id))] };
+    }),
+  };
   const count = {};
-  for (const u of db.users) if (active(u) && u.dept === d.id) { const a = targetType(db, u), b = targetType(then, u); if (a !== b) count[`${a}|${b}`] = (count[`${a}|${b}`] || 0) + 1; }
+  for (const u of db.users) if (active(u) && u.dept === d.id) {
+    const before = targetTypesOf(db, u), after = targetTypesOf(then, then.users.find((x) => x.id === u.id));
+    if (before.includes(from) && !after.includes(from) && after.includes(to)) count[`${from}|${to}`] = (count[`${from}|${to}`] || 0) + 1;
+  }
   return { moves: Object.entries(count).map(([k, n]) => ({ from: k.split('|')[0], to: k.split('|')[1], n })), warnings: deptWarnings(then, { ...d, kind }) };
 }
 /** Why a department can't be deleted (empty = it can): what still uses it. */
@@ -247,6 +259,8 @@ export const POSITIONS = {
   HR: { hr: 'HR Specialist', assistant: 'HRMC Assistant' },
   DIR: { vp: 'Vice President' },
 };
+export const DEFAULT_ACCESS_ROLES = Object.entries(ROLES).map(([id, name]) => ({ id, name, template: id, builtIn: true, active: true }));
+export const accessRoleName = (db, id) => db?.accessRoles?.find((r) => r.id === id)?.name || ROLES[id] || id;
 /** Roles that belong to a department. */
 export const needsDept = (role) => role === 'ST' || role === 'TP' || role === 'NTP';
 /** Clinical Instructors are only in the School of Nursing (their students are Nursing students). */
@@ -281,6 +295,10 @@ export const TARGET_TYPES = {
   NTP_STAFF: 'Non-teaching staff',
   NTP_HEAD: 'Non-teaching office head',
 };
+export const DEFAULT_EVALUATEE_ROLES = Object.entries(TARGET_TYPES).map(([id, name]) => ({ id, name, builtIn: true, active: true }));
+export const evaluateeRoles = (db) => db?.evaluateeRoles || DEFAULT_EVALUATEE_ROLES;
+export const evaluateeRoleName = (db, id) => evaluateeRoles(db).find((r) => r.id === id)?.name || TARGET_TYPES[id] || id;
+export const evaluatorRoleName = groupName;
 
 /**
  * FR24: Program Chairs, Assistant Principals and Subject Heads are rated too (UB's tools "AP/PC/SH by the Dean/Principal",
@@ -296,10 +314,12 @@ export const LEADER_RULES = {
   SUBJECT_HEAD: { ST: null, PRIN: null, FAC: null },
 };
 /** A period that was already being answered when leaders started to be rated leaves them out (they start with the next one). */
-export function ratedIn(db, p, u) {
+export function ratedIn(db, p, u, type = null) {
   if (!p?.auto?.leadersLater) return true;
-  const tt = targetType(db, u);
-  return !(LEADER_TYPES.has(tt) || (tt === 'DEAN' && u.position === 'principal'));
+  const excluded = (tt) => LEADER_TYPES.has(tt) || (tt === 'DEAN' && u.position === 'principal');
+  if (type) return !excluded(type);
+  const types = targetTypesOf(db, u);
+  return types.some((tt) => !excluded(tt));
 }
 
 export const STAGES = ['hr', 'dir', 'faculty'];
@@ -340,6 +360,7 @@ export function groupsOf(db, u) {
 
 export function targetType(db, u) {
   if (!u) return null;
+  if (Array.isArray(u.evaluateeTypeIds)) return u.evaluateeTypeIds[0] || null;
   if (u.role === 'TP') {
     if (u.position === 'dean' || u.position === 'principal') return 'DEAN';
     if (u.position === 'chair') return 'PROGRAM_CHAIR';
@@ -359,12 +380,30 @@ export function targetType(db, u) {
  * A person's category and department in a period: { type, dept }. A closed period remembers them (period.people, set
  * when it is closed), so moving or promoting somebody later never changes a rating they already have.
  */
-export function personIn(db, periodId, u) {
+export function personIn(db, periodId, u, type = null) {
   const kept = periodId && u && periodById(db, periodId)?.people?.[u.id];
-  return kept || { type: targetType(db, u), dept: u?.dept ?? null };
+  return {
+    type: type || kept?.type || targetType(db, u),
+    dept: kept?.dept ?? u?.dept ?? null,
+  };
+}
+/** All evaluation categories assigned to a person; legacy accounts retain their original category. */
+export function targetTypesOf(db, u) {
+  if (!u || u.role === 'ST') return [];
+  return Array.isArray(u.evaluateeTypeIds) ? [...new Set(u.evaluateeTypeIds)] : [targetType(db, u)].filter(Boolean);
+}
+/** The categories a person was evaluated in during a period, when the period has a saved roster. */
+export function targetTypesIn(db, periodId, u) {
+  const p = periodId && periodById(db, periodId);
+  const kept = u && p?.people?.[u.id];
+  if (p?.status === 'closed' && p.people && !kept) return [];
+  if (kept) return [...new Set(kept.types || [kept.type].filter(Boolean))];
+  return targetTypesOf(db, u).filter((tt) => ratedIn(db, p, u, tt));
 }
 /** People who get evaluation results of their own (faculty, Clinical Instructors, deans, non-teaching personnel). */
-export const isEvaluatee = (u) => (u.role === 'TP' && ['faculty', 'ci', 'dean', 'principal', 'chair', 'aprincipal', 'shead'].includes(u.position)) || u.role === 'NTP';
+export const isEvaluatee = (u) => Array.isArray(u?.evaluateeTypeIds)
+  ? u.evaluateeTypeIds.length > 0
+  : (u?.role === 'TP' && ['faculty', 'ci', 'dean', 'principal', 'chair', 'aprincipal', 'shead'].includes(u.position)) || u?.role === 'NTP';
 
 export const userById = (db, id) => db.users.find((u) => u.id === id);
 export const deptName = (db, id) => db.departments.find((d) => d.id === id)?.name || id;
@@ -476,7 +515,8 @@ export function taskVariant(db, task) {
 export function formForTask(db, task) {
   const tg = userById(db, task.targetId);
   if (!tg) return null;
-  const who = personIn(db, task.periodId, tg);
+  const tt = task.targetType || targetType(db, tg);
+  const who = personIn(db, task.periodId, tg, tt);
   const ins = instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
   // a reopened period keeps the version it was answered on, even if a newer one is in use now
   const pin = ins && periodById(db, task.periodId)?.auto?.toolPins?.[toolKey(ins)];
@@ -564,7 +604,7 @@ export function toolSwitchMixes(db, ins) {
   return replaced.size > 0 && tasks.some((t) => (t.response ? replaced.has(t.response.instrumentId) : t.draft && replaced.has(now.get(key(t)))));
 }
 /** A tool's name for people: UB's name, HR's name, or who rates whom. */
-export const toolName = (db, i) => (i.name && i.name !== 'custom' ? i.name.replace(/ \((UB tool|sample)\)$/, '') : `${TARGET_TYPES[i.targetType]} by the ${groupName(db, i.group)}`);
+export const toolName = (db, i) => (i.name && i.name !== 'custom' ? i.name.replace(/ \((UB tool|sample)\)$/, '') : `${evaluateeRoleName(db, i.targetType)} by the ${groupName(db, i.group)}`);
 
 // ---------- task status ----------
 export function taskStatus(db, task) {
@@ -590,9 +630,11 @@ const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 /** FR13: final ratings are rounded to two decimal places. */
 export const round2 = (x) => (x == null ? null : Math.round((x + Number.EPSILON) * 100) / 100);
 
-export function sectionStats(db, periodId, sectionId, participation = null) {
+export function sectionStats(db, periodId, sectionId, participation = null, targetRole = null) {
   const sec = db.sections.find((s) => s.id === sectionId);
-  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.sectionId === sectionId && t.group === 'ST');
+  const target = sec && userById(db, sec.facultyId);
+  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.sectionId === sectionId && t.group === 'ST'
+    && (!targetRole || (t.targetType || targetType(db, target)) === targetRole));
   // a teacher who was replaced: the class is as big as it was, so a few early answers don't become the whole class
   const required = Math.max(tasks.length, sec?.replaced?.sizes?.[periodId] || 0);
   const done = tasks.filter((t) => t.response);
@@ -601,7 +643,7 @@ export function sectionStats(db, periodId, sectionId, participation = null) {
   const rate = required ? done.length / required : 0;
   const valid = required > 0 && done.length >= needed;
   const score = valid ? mean(done.map((t) => responseScore(t.response, finalMax(pol))).filter((v) => v != null)) : null;
-  return { section: sec, required, responded: done.length, needed, rate, valid, score, belowHalf: required > 0 && !valid };
+  return { section: sec, required, responded: done.length, needed, rate, valid, score, belowHalf: required > 0 && !valid, ...(targetRole && { targetRole }) };
 }
 
 /** NFR8: group weights in force for a period (fixed when the period is closed). */
@@ -639,7 +681,22 @@ export const formGroups = (db, tt, { scheduled = false, drafts = false } = {}) =
   return (s === 'in-use' && i.items?.length > 0) || (s === 'scheduled' && (scheduled || drafts)) || (s === 'draft' && drafts);
 }).map((i) => i.group))];
 /** The evaluator groups of a person's rating in a period: the groups in the formula used for their category and department. */
-export const ratingGroups = (db, periodId, u) => { const who = personIn(db, periodId, u); return [...new Set(formulaFor(db, periodId, who.type, who.dept).components.map((c) => c.group))]; };
+export const ratingGroups = (db, periodId, u, tt = null) => {
+  const who = personIn(db, periodId, u, tt);
+  return [...new Set(formulaFor(db, periodId, tt || who.type, who.dept).components.map((c) => c.group))];
+};
+/** Participation statistics for every evaluatee category that has student tasks in this section. */
+export function sectionStatsByRole(db, periodId, sectionId) {
+  const section = db.sections.find((s) => s.id === sectionId);
+  const target = section && userById(db, section.facultyId);
+  const roles = [...new Set(db.tasks.filter((t) => t.periodId === periodId && t.sectionId === sectionId && t.group === 'ST')
+    .map((t) => t.targetType || targetType(db, target)).filter(Boolean))];
+  return roles.map((tt) => {
+    const who = personIn(db, periodId, target, tt);
+    const formula = formulaFor(db, periodId, tt, who.dept);
+    return sectionStats(db, periodId, sectionId, participationRuleOf(formula, policyFor(db, periodId)), tt);
+  });
+}
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 /**
@@ -648,7 +705,9 @@ const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y)
  */
 export function computeTarget(db, periodId, targetId, opts = {}) {
   const target = userById(db, targetId);
-  const { type: tt, dept } = personIn(db, periodId, target);
+  const requestedType = opts.targetType || null;
+  const { type: historicalType, dept } = personIn(db, periodId, target, requestedType);
+  const tt = requestedType || historicalType;
   const f = opts.formula || formulaFor(db, periodId, tt, dept);
   const comps = f.components || [];
   const groups = {};
@@ -659,10 +718,11 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
   const shown = (c) => (m?.usesWeights ? c.weight : m?.equalShares ? +(100 / comps.length).toFixed(2) : null);
   for (const c of comps) {
     const g = c.group;
-    const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === targetId && t.group === g);
+    const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === targetId && t.group === g
+      && (t.targetType || targetType(db, target)) === tt);
     if (g === 'ST') {
       const secIds = [...new Set(tasks.map((t) => t.sectionId))];
-      const st = secIds.map((id) => sectionStats(db, periodId, id, participation));
+      const st = secIds.map((id) => sectionStats(db, periodId, id, participation, tt));
       sections.push(...st);
       const valid = st.filter((x) => x.valid);
       // aggregation: average of each class's average (UB practice), or all counted students together
@@ -685,6 +745,8 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
   const missingW = m?.usesWeights ? comps.filter((c) => c.weight == null || c.weight === '').map((c) => c.group) : [];
   const total = m?.usesWeights ? comps.reduce((a, c) => a + (Number(c.weight) || 0), 0) : 100;
   const r = computeFinal(f, Object.fromEntries(Object.entries(groups).map(([g, x]) => [g, x.score])));
+  const groupResults = r.groupResults || null;
+  if (groupResults) for (const [g, score] of Object.entries(groupResults)) groups[g].result = score;
   // margin of error of the final rating (sums of group ratings only: percentages or the same for all)
   let margin = null;
   if (r.final != null && r.breakdown?.some((b) => b.share && b.contribution != null)) {
@@ -697,7 +759,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
     }
   }
   return {
-    targetId, target, type: tt, dept, groups, sections, final: r.final, status: r.status, missing: r.missing, missingW, basis: r.basis, total, margin,
+    targetId, target, type: tt, dept, groups, sections, final: r.final, groupResults, status: r.status, missing: r.missing, missingW, basis: r.basis, total, margin,
     // the whole formula version is kept with the result, so it can be recomputed exactly later
     formula: { id: f.id || null, key: f.key || tt, name: f.name, version: f.version ?? 0, method: f.method, methodVersion: f.methodVersion ?? 1, components: comps.map((c) => ({ group: c.group, weight: c.weight ?? null, aggregation: c.aggregation, transform: c.transform || '' })), expression: f.expression || '', missing: f.missing, minGroups: f.minGroups ?? 1, participation: f.participation || null, effectiveFrom: f.effectiveFrom || '', effectiveUntil: f.effectiveUntil || '', rounding: f.rounding },
     breakdown: r.breakdown, steps: r.steps, how: r.how,
@@ -708,9 +770,7 @@ export const hasFinal = (r) => r.final != null;
 
 /** Everyone who is evaluated; for a closed period, those who were evaluated then. */
 export function targetsOf(db, periodId = null) {
-  const kept = periodId && periodById(db, periodId)?.people;
-  const p = periodId && periodById(db, periodId);
-  return db.users.filter((u) => (kept ? kept[u.id] : targetType(db, u) && ratedIn(db, p, u)));
+  return db.users.filter((u) => targetTypesIn(db, periodId, u).length);
 }
 /**
  * Where an evaluator group counts now: { categories, list }. list says it in words: formulas in use or being prepared,
@@ -718,10 +778,11 @@ export function targetsOf(db, periodId = null) {
  */
 export function groupUse(db, id) {
   const has = (f) => f?.components?.some((c) => c.group === id);
-  const categories = Object.keys(TARGET_TYPES).filter((tt) => has(formulaFor(db, null, tt, null)) || (db.formulas || []).some((f) => f.targetType === tt && f.status === 'active' && has(f.config)));
-  const list = categories.map((tt) => TARGET_TYPES[tt]);
-  for (const f of db.formulas || []) if (['draft', 'pending', 'rejected', 'approved', 'scheduled'].includes(f.status) && has(f.config)) list.push(`a formula being prepared for ${TARGET_TYPES[f.targetType]}`);
-  for (const p of db.periods.filter((x) => x.status === 'open')) if (Object.keys(TARGET_TYPES).some((tt) => has(formulaFor(db, p.id, tt, null))) || Object.values(p.formulas || {}).some(has)) list.push(p.name);
+  const types = evaluateeRoles(db);
+  const categories = types.map((r) => r.id).filter((tt) => has(formulaFor(db, null, tt, null)) || (db.formulas || []).some((f) => f.targetType === tt && f.status === 'active' && has(f.config)));
+  const list = categories.map((tt) => evaluateeRoleName(db, tt));
+  for (const f of db.formulas || []) if (['draft', 'pending', 'rejected', 'approved', 'scheduled'].includes(f.status) && has(f.config)) list.push(`a formula being prepared for ${evaluateeRoleName(db, f.targetType)}`);
+  for (const p of db.periods.filter((x) => x.status === 'open')) if (types.some((r) => has(formulaFor(db, p.id, r.id, null))) || Object.values(p.formulas || {}).some(has)) list.push(p.name);
   return { categories, list: [...new Set(list)] };
 }
 /** Did an evaluator group ever count or rate? Then it is archived, not deleted. */
@@ -731,10 +792,10 @@ export const groupUsedBefore = (db, id) => db.tasks.some((t) => t.group === id)
 /** The people of one department in a period (as they were then). */
 export const targetsInDept = (db, periodId, dept) => targetsOf(db, periodId).filter((u) => personIn(db, periodId, u).dept === dept);
 /** The class sections whose student evaluation counts in a period. */
-export const countedSections = (db, periodId) => new Set(db.sections.map((s) => sectionStats(db, periodId, s.id, participationFor(db, periodId, s))).filter((s) => s.valid).map((s) => s.section.id));
+export const countedSections = (db, periodId) => new Set(db.sections.flatMap((s) => sectionStatsByRole(db, periodId, s.id)).filter((st) => st.valid).map((st) => st.section.id));
 
 export function computeAll(db, periodId) {
-  return targetsOf(db, periodId).map((u) => computeTarget(db, periodId, u.id));
+  return targetsOf(db, periodId).flatMap((u) => targetTypesIn(db, periodId, u).map((tt) => computeTarget(db, periodId, u.id, { targetType: tt })));
 }
 
 /**
@@ -745,15 +806,22 @@ export function computeAll(db, periodId) {
 export function storeResults(db, p) {
   const at = new Date().toISOString();
   db.results = (db.results || []).filter((r) => r.periodId !== p.id);
-  // the category and department each person had in this period (a reopened period keeps the ones it has)
-  p.people = { ...Object.fromEntries(targetsOf(db).filter((u) => ratedIn(db, p, u)).map((u) => [u.id, { type: targetType(db, u), dept: u.dept ?? null }])), ...(p.people || {}) };
+  // Keep the categories and department each person had in this period, including multiple evaluatee roles.
+  const people = { ...(p.people || {}) };
+  for (const u of db.users) {
+    if (people[u.id]) continue;
+    const types = targetTypesOf(db, u).filter((tt) => ratedIn(db, p, u, tt));
+    if (types.length) people[u.id] = { type: types[0], types, dept: u.dept ?? null };
+  }
+  p.people = people;
   for (const r of computeAll(db, p.id)) {
     const rec = r.formula.id && (db.formulas || []).find((f) => f.id === r.formula.id);
-    db.results.push({ periodId: p.id, targetId: r.targetId, data: {
+    db.results.push({ periodId: p.id, targetId: r.targetId, targetType: r.type, data: {
       final: r.final, status: r.status, basis: r.basis, steps: r.steps, how: r.how, margin: r.margin,
       // the formula version with its parameters, and its approval (the starting formula has none)
       formula: { ...r.formula, approvedBy: rec?.meta.approvedBy || null, approvedAt: rec?.meta.approvedAt || null, basis: rec?.meta.basis || null },
       groups: Object.fromEntries(Object.entries(r.groups).map(([g, x]) => [g, { score: x.score, weight: x.weight, responded: x.responded, required: x.required }])),
+      groupResults: r.groupResults,
       breakdown: r.breakdown, computedAt: at,
     } });
   }
@@ -794,17 +862,19 @@ export function expectedAssignments(db, periodId) {
   for (const u of db.users) if (on.has(u.id) && u.role !== 'ST') { if (!raters.has(u.dept)) raters.set(u.dept, []); raters.get(u.dept).push([u, groupsOf(db, u)]); }
   const classes = new Map();
   for (const s of db.sections) if (!isExemptSection(s) && inTerm(p, s)) { if (!classes.has(s.facultyId)) classes.set(s.facultyId, []); classes.get(s.facultyId).push(s); }
-  for (const t of targetsOf(db).filter((u) => active(u) && ratedIn(db, p, u))) {
-    const dept = personIn(db, periodId, t).dept;
-    if (!periodCovers(p, dept)) continue;
-    // only the groups that count in this person's formula (a department's own formula included) get tasks
-    for (const g of ratingGroups(db, periodId, t)) {
+  const activeEvaluateeRoles = new Set(evaluateeRoles(db).filter((r) => r.active !== false).map((r) => r.id));
+  for (const t of targetsOf(db, periodId).filter(active)) {
+    for (const tt of targetTypesIn(db, periodId, t).filter((id) => activeEvaluateeRoles.has(id))) {
+      const dept = personIn(db, periodId, t, tt).dept;
+      if (!periodCovers(p, dept)) continue;
+      for (const g of ratingGroups(db, periodId, t, tt)) {
       if (g === 'ST') {
         for (const sec of classes.get(t.id) || [])
-          for (const sid of sec.studentIds.filter((id) => on.has(id))) out.push({ evaluatorId: sid, targetId: t.id, group: g, sectionId: sec.id });
+          for (const sid of sec.studentIds.filter((id) => active(userById(db, id)))) out.push({ evaluatorId: sid, targetId: t.id, targetType: tt, group: g, sectionId: sec.id });
       } else {
-        for (const [e] of (raters.get(dept) || []).filter(([u, gs]) => u.id !== t.id && gs.includes(g)))
-          out.push({ evaluatorId: e.id, targetId: t.id, group: g, sectionId: null });
+        for (const [e] of (raters.get(dept) || []).filter(([u, groups]) => u.id !== t.id && groups.includes(g)))
+          out.push({ evaluatorId: e.id, targetId: t.id, targetType: tt, group: g, sectionId: null });
+      }
       }
     }
   }
@@ -823,7 +893,7 @@ export function toolsOfPeriod(db, periodId) {
   if (!p) return out;
   const add = (id, k) => { if (!id) return; if (!out.has(id)) out.set(id, { answered: 0, waiting: 0 }); out.get(id)[k]++; };
   const formId = (t) => {
-    const key = `${t.targetId}|${t.group}|${t.sectionId || ''}`;
+    const key = `${t.targetId}|${t.targetType || targetType(db, userById(db, t.targetId))}|${t.group}|${t.sectionId || ''}`;
     if (!forms.has(key)) forms.set(key, formForTask(db, t)?.id || null);
     return forms.get(key);
   };
@@ -836,7 +906,9 @@ export function toolsOfPeriod(db, periodId) {
   return out;
 }
 
-export const taskKey = (t) => `${t.evaluatorId}|${t.targetId}|${t.group}|${t.sectionId || ''}`;
+export const taskKey = (t) => t.targetType
+  ? `${t.evaluatorId}|${t.targetId}|${t.targetType}|${t.group}|${t.sectionId || ''}`
+  : `${t.evaluatorId}|${t.targetId}|${t.group}|${t.sectionId || ''}`;
 /** Not started yet / the deadline (end of that day) has passed. */
 export const notStarted = (p, day = today()) => !!p.startDate && p.startDate > day;
 export const deadlinePassed = (p, now = Date.now()) => new Date(`${p.deadline}T23:59:59`).getTime() < now;
@@ -859,7 +931,14 @@ export function syncTasks(draft, p, now = Date.now()) {
   const before = draft.tasks.length;
   // a group that does not count for somebody any more (their category or formula changed) has nothing to answer
   const people = new Map(draft.users.map((u) => [u.id, u])), counts = new Map();
-  const stillCounts = (t) => { if (!counts.has(t.targetId)) counts.set(t.targetId, new Set(ratingGroups(draft, p.id, people.get(t.targetId)))); return counts.get(t.targetId).has(t.group); };
+  const stillCounts = (t) => {
+    const target = people.get(t.targetId);
+    const tt = t.targetType || targetType(draft, target);
+    if (!targetTypesIn(draft, p.id, target).includes(tt)) return false;
+    const key = `${t.targetId}|${tt}`;
+    if (!counts.has(key)) counts.set(key, new Set(ratingGroups(draft, p.id, target, tt)));
+    return counts.get(key).has(t.group);
+  };
   draft.tasks = draft.tasks.filter((t) => t.periodId !== p.id || t.response || (on.has(t.evaluatorId) && on.has(t.targetId) && (!t.sectionId || inClass.get(t.sectionId)?.has(t.evaluatorId)) && stillCounts(t)));
   return { removed: before - draft.tasks.length, added: generateTasks(draft, p.id).added };
 }
@@ -887,14 +966,21 @@ export function missingEvaluations(db, periodId) {
   const tasks = db.tasks.filter((t) => t.periodId === periodId);
   const off = new Set(periodById(db, periodId)?.auto?.skip || []);
   const staff = db.assignments ? db.assignments.filter((t) => t.periodId === periodId) : tasks.filter((t) => t.group !== 'ST');
-  const have = new Set([...staff.map(taskKey), ...off]), inClass = {}, need = {};
-  for (const t of tasks) if (t.group === 'ST') inClass[t.sectionId] = (inClass[t.sectionId] || 0) + 1;
+  const typeOf = (t) => t.targetType || targetType(db, userById(db, t.targetId));
+  const have = new Set(staff.map((t) => taskKey({ ...t, targetType: typeOf(t) }))), inClass = {}, need = {};
+  for (const t of tasks) if (t.group === 'ST') {
+    const key = `${t.sectionId}|${typeOf(t)}`;
+    inClass[key] = (inClass[key] || 0) + 1;
+  }
   let n = 0;
   for (const a of expectedAssignments(db, periodId)) {
-    if (a.group === 'ST') need[a.sectionId] = (need[a.sectionId] || 0) + 1;
-    else if (!have.has(taskKey(a))) n++;
+    const key = taskKey(a);
+    if (a.group === 'ST') {
+      const classKey = `${a.sectionId}|${a.targetType}`;
+      need[classKey] = (need[classKey] || 0) + 1;
+    } else if (!have.has(key) && !off.has(key) && !off.has(`${a.evaluatorId}|${a.targetId}|${a.group}|${a.sectionId || ''}`)) n++;
   }
-  for (const [id, k] of Object.entries(need)) n += Math.max(0, k - (inClass[id] || 0));
+  for (const [key, count] of Object.entries(need)) n += Math.max(0, count - (inClass[key] || 0));
   return n;
 }
 export const syncOpenPeriods = (draft) => draft.periods.filter((p) => p.status === 'open').reduce((a, p) => { const r = syncTasks(draft, p); return { added: a.added + r.added, removed: a.removed + r.removed }; }, { added: 0, removed: 0 });
@@ -910,14 +996,17 @@ export function closeNow(draft, p) {
 
 export function generateTasks(draft, periodId) {
   // idempotent; returns {added, skippedNoForm}
-  const have = new Set(draft.tasks.filter((t) => t.periodId === periodId).map(taskKey));
+  const have = new Set(draft.tasks.filter((t) => t.periodId === periodId).map((t) => taskKey({
+    ...t, targetType: t.targetType || targetType(draft, userById(draft, t.targetId)),
+  })));
   const off = new Set(periodById(draft, periodId)?.auto?.skip || []); // evaluations HR removed by hand stay removed
   const forms = new Map();
-  const hasForm = (a) => { const k = `${a.targetId}|${a.group}|${a.sectionId || ''}`; if (!forms.has(k)) forms.set(k, !!formForTask(draft, { ...a, periodId })); return forms.get(k); };
+  const hasForm = (a) => { const k = `${a.targetId}|${a.targetType}|${a.group}|${a.sectionId || ''}`; if (!forms.has(k)) forms.set(k, !!formForTask(draft, { ...a, periodId })); return forms.get(k); };
   let added = 0, skippedNoForm = 0;
   for (const a of expectedAssignments(draft, periodId)) {
     const key = taskKey(a);
-    if (have.has(key) || off.has(key)) continue;
+    const legacyKey = `${a.evaluatorId}|${a.targetId}|${a.group}|${a.sectionId || ''}`;
+    if (have.has(key) || off.has(key) || off.has(legacyKey)) continue;
     if (!hasForm(a)) { skippedNoForm++; continue; }
     draft.tasks.push({ id: uid('t'), periodId, ...a, draft: null, response: null });
     added++;
@@ -953,9 +1042,11 @@ const participationRuleOf = (f, policy) => (f.participation
   ? { participationRule: f.participation.plusOne === false ? 'atleast' : 'more', participationPercent: f.participation.percent }
   : { participationRule: policy.participationRule, participationPercent: policy.participationPercent, participationMin: policy.participationMin });
 /** The participation rule for a class in a period. */
-export function participationFor(db, periodId, section) {
-  const who = personIn(db, periodId, userById(db, section.facultyId));
-  const formula = formulaFor(db, periodId, who.type, who.dept);
+export function participationFor(db, periodId, section, targetRole = null) {
+  const target = userById(db, section.facultyId);
+  const tt = targetRole || targetType(db, target);
+  const who = personIn(db, periodId, target, tt);
+  const formula = formulaFor(db, periodId, tt, who.dept);
   return participationRuleOf(formula, policyFor(db, periodId));
 }
 function participationNotices(draft, periodId, final) {
@@ -963,14 +1054,18 @@ function participationNotices(draft, periodId, final) {
   const day = today();
   const words = ruleWords(policyFor(draft, periodId));
   // no participation rule: no class is left out, so there is nothing to warn about
-  const low = draft.sections.filter((s) => (final || !s.replaced) && hasRule(participationFor(draft, periodId, s))).map((s) => sectionStats(draft, periodId, s.id)).filter((st) => st.required && !st.valid);
+  const low = draft.sections.filter((s) => final || !s.replaced).flatMap((s) =>
+    sectionStatsByRole(draft, periodId, s.id).filter((st) => {
+      const participation = participationFor(draft, periodId, s, st.targetRole);
+      return st.required && !st.valid && hasRule({ ...policyFor(draft, periodId), ...participation });
+    }));
   const kind = final ? 'invalidated' : 'participation';
   const tag = final ? `thr|${periodId}` : `part|${periodId}|${day}`;
   const line = (st) => `${st.section.code} (${st.section.subject}) – ${userById(draft, st.section.facultyId)?.name}: ${st.responded} of ${st.required} answered, ${st.needed} needed`;
   for (const st of low) {
     const s = st.section;
     notify(draft, {
-      key: final ? `thr|${periodId}|${s.id}` : `${tag}|${s.id}`, userId: s.facultyId, kind,
+      key: final ? `thr|${periodId}|${s.id}|${st.targetRole || ''}` : `${tag}|${s.id}|${st.targetRole || ''}`, userId: s.facultyId, kind,
       text: final
         ? `Student evaluation for ${s.code} (${s.subject}) in ${p.name} is excluded from your result: only ${st.responded} of ${st.required} students answered, and ${st.needed} (${words}) were needed.`
         : `Only ${st.responded} of ${st.required} students in ${s.code} (${s.subject}) have answered the evaluation for ${p.name}. ${st.needed} (${words}) are needed by ${fmtDate(p.deadline)}, or this class won't count. Please remind your students.`,
@@ -1064,14 +1159,17 @@ const DAY_MS = 86400000;
  * Returns null for a class with no evaluation in an open period. status: reached | on-track | at-risk | too-early
  * (the first 2 days give too little to go on).
  */
-export function participationForecast(db, periodId, sectionId, now = Date.now()) {
+export function participationForecast(db, periodId, sectionId, now = Date.now(), targetRole = null) {
   const p = periodById(db, periodId);
   // the pace counts from the period's start date (or, for older periods, from when it was opened)
   const start = p?.startDate ? Date.parse(p.startDate + 'T00:00:00') : p?.openedAt ? Date.parse(p.openedAt) : null;
   if (!p || p.status !== 'open' || start == null) return null;
   const sec = db.sections.find((x) => x.id === sectionId);
-  if (sec && !hasRule(participationFor(db, periodId, sec))) return null; // no rule, nothing to reach
-  const st = sectionStats(db, periodId, sectionId);
+  if (sec && !hasRule(participationFor(db, periodId, sec, targetRole))) return null; // no rule, nothing to reach
+  const st = targetRole
+    ? sectionStatsByRole(db, periodId, sectionId).find((x) => x.targetRole === targetRole)
+    : sectionStats(db, periodId, sectionId);
+  if (!st) return null;
   if (!st.required || isExemptSection(st.section) || st.section.replaced) return null;
   const elapsed = (now - start) / DAY_MS;
   const left = Math.max(0, (new Date(p.deadline + 'T23:59:59').getTime() - now) / DAY_MS);

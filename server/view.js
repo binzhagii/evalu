@@ -3,6 +3,7 @@
 // everything the user may not see removed. The pages then work as they did.
 import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, policyFor, commentMinimum, formForTask, sectionStats, hasRule, participationFor } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
+import { targetType, sectionStatsByRole } from '../src/lib/logic.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
@@ -20,18 +21,23 @@ export function viewFor(db, user) {
   // Students' comments are shown word for word. A period evaluated under the earlier rule (comments only when at least
   // N students of that teacher answered) keeps it (commentMinimum).
   const stAnswered = new Map();
-  for (const t of db.tasks) if (t.group === 'ST' && t.response) { const k = t.periodId + '|' + t.targetId; stAnswered.set(k, (stAnswered.get(k) || 0) + 1); }
+  for (const t of db.tasks) if (t.group === 'ST' && t.response) {
+    const tt = t.targetType || targetType(db, people.get(t.targetId));
+    const k = `${t.periodId}|${t.targetId}|${tt}`;
+    stAnswered.set(k, (stAnswered.get(k) || 0) + 1);
+  }
   const shown = (t, r) => {
     if (t.group !== 'ST') return r;
-    const enough = (stAnswered.get(t.periodId + '|' + t.targetId) || 0) >= commentMinimum(period.get(t.periodId));
-    return { ...r, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
+    const tt = t.targetType || targetType(db, people.get(t.targetId));
+    const enough = (stAnswered.get(`${t.periodId}|${t.targetId}|${tt}`) || 0) >= commentMinimum(period.get(t.periodId));
+    return { ...r, submittedAt: null, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
   };
 
   // Nobody but the person who answered gets an answer with who gave it, HR included. Its number and its place in the
   // list would tell too (evaluations are made in the order of the class list), so both are replaced; and the time, so it
   // can't be matched with who was signed in.
   const tasks = [], others = [];
-  const show = (t, response) => others.push({ id: opaqueId(t.id), periodId: t.periodId, evaluatorId: null, targetId: t.targetId, group: t.group, sectionId: t.sectionId, draft: null, response: response && response !== COUNT_ONLY ? { ...response, submittedAt: null } : response });
+  const show = (t, response) => others.push({ id: opaqueId(t.id), periodId: t.periodId, evaluatorId: null, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, draft: null, response: response && response !== COUNT_ONLY ? { ...response, submittedAt: null } : response });
   for (const t of db.tasks) {
     const p = period.get(t.periodId);
     const target = people.get(t.targetId);
@@ -86,8 +92,10 @@ export function viewFor(db, user) {
     for (const t of tasks) {
       const p = period.get(t.periodId), s = t.sectionId && db.sections.find((x) => x.id === t.sectionId);
       if (t.group !== 'ST' || !s || p?.status !== 'open') continue;
-      const st = sectionStats(db, p.id, s.id);
-      classProgress[`${p.id}|${s.id}`] = { answered: st.responded, size: st.required, needed: st.needed, rule: hasRule({ ...policyFor(db, p.id), ...(participationFor(db, p.id, s) || {}) }) };
+      for (const st of sectionStatsByRole(db, p.id, s.id)) {
+        const key = `${p.id}|${s.id}|${st.targetRole}`;
+        classProgress[key] = { answered: st.responded, size: st.required, needed: st.needed, targetRole: st.targetRole, rule: hasRule({ ...policyFor(db, p.id), ...(participationFor(db, p.id, s, st.targetRole) || {}) }) };
+      }
     }
   }
   const auto = ({ skip, ...rest }) => ({ ...rest, ...(isHR && skip && { skip: skip.filter((k) => !studentKeys.has(k.split('|')[0])) }) });
@@ -107,9 +115,11 @@ export function viewFor(db, user) {
     departments: db.departments,
     // never the password hash; HR also gets the account details it manages
     users: users.map((u) => (isHR
-      ? { id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluatorGroupIds: u.evaluatorGroupIds, active: u.active, mustChangePassword: u.mustChangePassword, hasTempPassword: !!u.tempPassword && u.mustChangePassword, ...(u.deptGuess && { deptGuess: true }) }
-      : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, active: u.active })),
+      ? { id: u.id, username: u.username, email: u.email, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluatorGroupIds: u.evaluatorGroupIds, evaluateeTypeIds: u.evaluateeTypeIds, accessRoleId: u.accessRoleId, active: u.active, mustChangePassword: u.mustChangePassword, hasTempPassword: !!u.tempPassword && u.mustChangePassword, ...(u.deptGuess && { deptGuess: true }) }
+      : { id: u.id, name: u.name, role: u.role, position: u.position, dept: u.dept, evaluateeTypeIds: u.evaluateeTypeIds, active: u.active })),
     evaluatorGroups: db.evaluatorGroups || [],
+    evaluateeRoles: db.evaluateeRoles || [],
+    ...(isHR && { accessRoles: db.accessRoles || [] }),
     sections: sections.map((s) => (isHR ? s : { ...s, studentIds: [] })),
     criteria,
     instruments,
@@ -126,7 +136,7 @@ export function viewFor(db, user) {
     tasks,
     ...(student && { classProgress }),
     // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
-    ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
+    ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
     requests,
     plans,
     pastResults,

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
-import { STAGES, taskStatus, sectionStats, userById, computeAll, canSeeAll, policyFor, hasRule, periodMax, ruleMark, hasFinal, pendingApprovals, groupName, participationForecast } from '../lib/logic';
+import { STAGES, taskStatus, sectionStatsByRole, userById, computeAll, canSeeAll, policyFor, hasRule, periodMax, ruleMark, hasFinal, pendingApprovals, groupName, participationForecast } from '../lib/logic';
 import { cyclePeriod, cycleSteps, needsYou, nextStep } from '../lib/cycle';
 import { ApprovalPanel } from './Reports';
 import { Card, Tabs, useTab, Stat, Stats, Meter, Badge, Empty, PeriodPicker, Icon, useNav, fmt, pct, dueText, daysUntil, ForecastBadge } from '../ui';
@@ -73,7 +73,8 @@ export function HROverview() {
   const status = tasks.map((t) => taskStatus(db, t));
   const done = status.filter((s) => s === 'completed').length;
   const overdue = status.filter((s) => s === 'overdue').length;
-  const classes = open.flatMap((p) => db.sections.map((s) => ({ p, st: sectionStats(db, p.id, s.id) }))).filter((x) => x.st.required && !x.st.section.replaced);
+  const classes = open.flatMap((p) => db.sections.flatMap((s) => sectionStatsByRole(db, p.id, s.id).map((st) => ({ p, st }))))
+    .filter((x) => x.st.required && !x.st.section.replaced);
   const low = classes.filter((x) => x.st.belowHalf && hasRule(policyFor(db, x.p.id))).sort((a, b) => a.st.rate - b.st.rate);
   const active = db.users.filter((u) => u.active);
   const waiting = active.filter((u) => u.mustChangePassword).length;
@@ -159,9 +160,10 @@ export function VpOverview() {
   if (!periods.length) return <Card><Empty icon="clock" title="No results released to you yet">HR releases results to VPs after a period is closed.</Empty></Card>;
 
   const complete = all.filter(hasFinal);
+  const separateCount = all.filter((r) => r.status === 'separate').length;
   const toApprove = periods.filter((p) => p.releaseStage === 'dir');
   const avg = (list) => (list.length ? list.reduce((a, r) => a + r.final, 0) / list.length : null);
-  const secs = db.sections.map((s) => sectionStats(db, pid, s.id)).filter((s) => s.required);
+  const secs = db.sections.flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
   const invalid = secs.filter((s) => !s.valid).length;
   const depts = db.departments.map((d) => {
     const list = complete.filter((r) => r.dept === d.id);
@@ -184,6 +186,7 @@ export function VpOverview() {
         <Stat icon="chart" label="Class sections excluded" value={`${invalid} / ${secs.length}`} sub="not enough students answered" tone={invalid ? 'warn' : ''} />
         <Stat icon="calendar" label="Periods released to you" value={periods.length} />
       </Stats>
+      {separateCount > 0 && <p className="muted small">{separateCount} personnel have separate evaluator-group results; no overall score is calculated for them.</p>}
       <Card title="Average final score by department" actions={<><button className="ghost" onClick={() => go('analytics')}>Analytics</button><button onClick={() => go('reports')}>Full reports</button></>}>
         {depts.map(({ d, avg: a, n, total }) => (
           <div key={d.id} className="meter-row big">

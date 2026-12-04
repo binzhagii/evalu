@@ -9,11 +9,13 @@ const pctText = (w) => (w == null || w === '' ? 'not set' : `${w}%`);
 
 /** The settings besides the percentages that differ: [name, now, new]. */
 function otherChanges(db, a, b) {
+  const missingText = (f) => methodOf(f.method, f.methodVersion ?? 1)?.separateGroups ? 'groups are independent' : short(MISSING_RULES[f.missing]);
+  const minimumText = (f) => methodOf(f.method, f.methodVersion ?? 1)?.separateGroups ? 'not applied' : f.minGroups ?? 1;
   const rows = [
     ['How scores are combined', methodOf(a.method, a.methodVersion ?? 1)?.label, methodOf(b.method, b.methodVersion ?? 1)?.label],
-    ['If a group has no rating', short(MISSING_RULES[a.missing]), short(MISSING_RULES[b.missing])],
+    ['If a group has no rating', missingText(a), missingText(b)],
     ['Rounding', `${a.rounding?.decimals} decimals, ${short(ROUNDING_METHODS[a.rounding?.method])}`, `${b.rounding?.decimals} decimals, ${short(ROUNDING_METHODS[b.rounding?.method])}`],
-    ['Groups needed for a final rating', a.minGroups ?? 1, b.minGroups ?? 1],
+    ['Groups needed for a final rating', minimumText(a), minimumText(b)],
     ['Effective from', a.effectiveFrom || 'no limit', b.effectiveFrom || 'no limit'],
     ['Effective until', a.effectiveUntil || 'no limit', b.effectiveUntil || 'no limit'],
   ];
@@ -38,11 +40,18 @@ function Waiting({ f }) {
     const reason = await ask('Return this formula to HR?', 'Write what needs to change.', { ok: 'Return to HR', danger: true, input: 'e.g. The percentages do not match the committee decision' });
     if (reason) act('rejectFormula', { id: f.id, reason });
   };
-  const change = (a, b) => {
+  const groupRule = (formula, component) => {
+    const method = methodOf(formula.method, formula.methodVersion ?? 1);
+    if (method?.usesWeights) return pctText(component.weight);
+    if (method?.separateGroups) return 'Separate average result';
+    if (method?.equalShares) return 'Equal share of overall result';
+    if (method?.usesExpression) return 'Used by written formula';
+    return 'Included in overall result';
+  };
+  const change = (a, b, oldRule, newRule) => {
     if (!a) return <Badge kind="info">new</Badge>;
     if (!b) return <Badge kind="overdue">removed</Badge>;
-    const d = (Number(b.weight) || 0) - (Number(a.weight) || 0);
-    return d === 0 ? <span className="muted">same</span> : <b>{d > 0 ? '+' : '−'}{+Math.abs(d).toFixed(2)}%</b>;
+    return oldRule === newRule ? <span className="muted">same</span> : <b>{oldRule} → {newRule}</b>;
   };
   return (
     <Card title={who} actions={<Badge kind="pending">Waiting for you</Badge>} className="fx-wait">
@@ -58,7 +67,8 @@ function Waiting({ f }) {
         <thead><tr><th>Evaluator group</th><th>Now</th><th>New</th><th>Change</th></tr></thead>
         <tbody>{groups.map((g) => {
           const a = now.components.find((c) => c.group === g), b = next.components.find((c) => c.group === g);
-          return <tr key={g}><td><b>{groupName(db, g)}</b></td><td>{a ? pctText(a.weight) : '—'}</td><td>{b ? pctText(b.weight) : '—'}</td><td>{change(a, b)}</td></tr>;
+          const oldRule = a && groupRule(now, a), newRule = b && groupRule(next, b);
+          return <tr key={g}><td><b>{groupName(db, g)}</b></td><td>{oldRule || '—'}</td><td>{newRule || '—'}</td><td>{change(a, b, oldRule, newRule)}</td></tr>;
         })}</tbody>
       </table>
       {other.length > 0 && <><h4>Other changes</h4><ul>{other.map(([k, a, b]) => <li key={k}>{k}: {a} → <b>{b}</b></li>)}</ul></>}
