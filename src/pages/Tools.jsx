@@ -36,6 +36,19 @@ export default function Tools() {
 }
 
 /* ---------------- the list ---------------- */
+/** No tool at all (after Start from scratch): make one, or add UB's own tools back. */
+function NoTools({ onNew }) {
+  const { act } = useApp();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Empty icon="form" title="No evaluation tools yet">
+      Nobody can be evaluated until there is a tool for them.{' '}
+      <button className="link" onClick={onNew}>Make a new tool</button>, or{' '}
+      <button className="link" disabled={busy} onClick={async () => { setBusy(true); await act('addUbTools'); setBusy(false); }}>{busy ? 'Adding…' : "add UB's evaluation tools"}</button>.
+    </Empty>
+  );
+}
+
 function ToolList({ onOpen, filters, setFilters }) {
   const { db } = useApp();
   const { tt, grp, st, q } = filters;
@@ -72,7 +85,7 @@ function ToolList({ onOpen, filters, setFilters }) {
           {(filters.period || tt || grp || q || st !== 'current') && <button className="ghost" onClick={() => setFilters({ tt: '', grp: '', st: 'current', q: '', period: '' })}>Clear filters</button>}
         </div>
         {period && <PeriodNote period={period} used={used} hasTasks={db.tasks.some((t) => t.periodId === period.id)} />}
-        {list.length === 0 ? <Empty icon="form" title={period && !used.size ? 'No tool was used in this period' : 'No tools match'}>{period && !used.size ? 'Nobody answered an evaluation in it.' : 'Change the filters above.'}</Empty> : <>
+        {db.instruments.length === 0 ? <NoTools onNew={() => setTab('new')} /> : list.length === 0 ? <Empty icon="form" title={period && !used.size ? 'No tool was used in this period' : 'No tools match'}>{period && !used.size ? 'Nobody answered an evaluation in it.' : 'Change the filters above.'}</Empty> : <>
           <table className="tool-list">
             <thead><tr><th>Tool</th><th>Who is rated</th><th>Rated by</th><th>Used for</th><th>Indicators</th><th>Part weights (%)</th>{period && <th>Evaluations in this period</th>}<th>{period ? 'Status now' : 'Status'}</th></tr></thead>
             <tbody>{rows.map((i) => {

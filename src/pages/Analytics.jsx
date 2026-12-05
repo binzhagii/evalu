@@ -7,7 +7,7 @@ import {
   computeAll, canSeeAll, hasFinal, itemStats, sectionStatsByRole, targetsOf, targetsInDept, countedSections, personIn, policyFor, ruleWords, deptName, groupName,
   formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText, evaluateeRoleName, targetType, userById,
 } from '../lib/logic';
-import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct } from '../ui';
+import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct, Empty } from '../ui';
 import { summarizeTopics } from '../lib/comments';
 
 const NO_ANIM = { isAnimationActive: false }; // no moving graphics
@@ -148,7 +148,9 @@ export default function Analytics() {
     periods.forEach((p) => { m[p.id] = computeAll(db, p.id).filter(hasFinal); });
     return m;
   }, [db, user]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!periods.length) return <Card title="Analytics"><p>No results have been released to you yet.</p></Card>;
+  if (!periods.length) return <Card>{user.role === 'HR'
+    ? <Empty icon="trend" title="No closed evaluation period yet">Patterns appear here when an evaluation period closes.</Empty>
+    : <Empty icon="trend" title="No results released to you yet">Patterns appear here after HR closes a period and releases its results.</Empty>}</Card>;
 
   const period = periods.find((p) => p.id === pid);
   const pol = policyFor(db, pid);

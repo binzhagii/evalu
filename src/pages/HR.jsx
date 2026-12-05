@@ -78,7 +78,7 @@ export function Periods() {
       <div className="note"><b>Use this page for the three main dates:</b> create the semester's period, extend its deadline if people need more time, then send the results to the VPs and release them to faculty. A period opens on its start date and closes by itself 24 hours after its deadline.</div>
       <RuleNote policy={db.periods.some((p) => p.status === 'open') ? policyFor(db, db.periods.findLast((p) => p.status === 'open').id) : currentPolicy(db)} />
       <Card title="Evaluation periods">
-        <table>
+        {db.periods.length === 0 ? <Empty icon="calendar" title="No evaluation period yet"><button className="link" onClick={() => setTab('new')}>Create the first one under New period</button>.</Empty> : <table>
           <thead><tr><th>Period</th><th>Covers</th><th>Starts</th><th>Deadline</th><th>Status</th><th>Release</th><th>Actions</th></tr></thead>
           <tbody>
             {newestFirst(db.periods).map((p) => {
@@ -109,7 +109,7 @@ export function Periods() {
               );
             })}
           </tbody>
-        </table>
+        </table>}
         <p className="muted">Release order is enforced: HR Specialist → VPs (review and approve) → individual faculty. Faculty see nothing until every VP has approved and HR releases the results.</p>
       </Card>
       </>}
@@ -153,14 +153,14 @@ export function Periods() {
         <div className="note warn"><b>Advanced.</b> These actions can permanently remove information.</div>
         <div className="row">
           <button className="danger" onClick={async () => {
-            if (!(await ask('Start from scratch?', 'This deletes every account except HR, and all classes, evaluation periods, evaluations, results, notifications and imported records. Departments go back to the University of Baguio list.\n\nThe evaluation forms, questions and weights are kept. This cannot be undone.', { ok: 'Delete everything', danger: true }))) return;
-            if (!(await ask('Are you really sure?', 'Everything except the HR accounts, the UB departments and the forms will be gone.', { ok: 'Yes, start from scratch', danger: true }))) return;
+            if (!(await ask('Start from scratch?', 'This deletes every account except HR, and all classes, evaluation periods, evaluations, results, notifications and imported records. Departments go back to the University of Baguio list. Every evaluation tool and its questions are deleted too.\n\nThe scoring percentages, evaluator groups and evaluation rules are kept. This cannot be undone.', { ok: 'Delete everything', danger: true }))) return;
+            if (!(await ask('Are you really sure?', 'Everything except the HR accounts, the UB departments, the scoring and the rules will be gone, including the evaluation tools.', { ok: 'Yes, start from scratch', danger: true }))) return;
             const r = await act('startFromScratch');
-            if (r) setMsg(`Done. ${r.removed} account(s) and all records were deleted. Next: add the accounts under People & sign-in (the UB departments are ready), then your class lists, then create an evaluation period.`);
+            if (r) setMsg(`Done. ${r.removed} account(s), ${r.tools} evaluation tool(s) and all records were deleted. Next: make your evaluation tools (or add UB's back) under Evaluation tools, add the accounts under People & sign-in (the UB departments are ready), then your class lists, then create an evaluation period.`);
           }}>Start from scratch (keep only HR)</button>
           <button className="ghost" onClick={async () => { if (await ask('Load the sample data?', 'ALL data is replaced with the sample (demo) data. Everything you entered is replaced.', { ok: 'Replace with sample data', danger: true }) && await act('resetData')) setMsg('All data was replaced with the sample data.'); }}>Load sample data</button>
         </div>
-        <p className="muted"><b>Start from scratch</b> empties the system for real use: only HR accounts stay, with their passwords, plus the UB departments and the evaluation forms, questions and weights, so you don't have to build them again. <b>Load sample data</b> brings back the demo accounts (password demo1234). The audit log is never erased.</p>
+        <p className="muted"><b>Start from scratch</b> empties the system for real use: only HR accounts stay, with their passwords, plus the UB departments, the scoring percentages, the evaluator groups and the evaluation rules. The evaluation tools are deleted too; UB's tools can be added back under Evaluation tools. <b>Load sample data</b> brings back the demo accounts (password demo1234). The audit log is never erased.</p>
       </Card>}
     </>
   );
@@ -561,7 +561,9 @@ export function Classes() {
           <Select value={kind} onChange={setKind} aria-label="Show which changes"><option value="">Evaluated and not evaluated</option><option value="evaluated">Evaluated only</option><option value="exempt">Not evaluated</option></Select>
           <input placeholder="Search (optional)" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        {listed.length === 0 ? <Empty icon="list" title="No sections match">Change the filters above.</Empty> : <>
+        {listed.length === 0 ? (ofTerm.length === 0
+          ? <Empty icon="list" title="No classes in this semester yet"><button className="link" onClick={() => setTab('import')}>Import a class list</button> to add them.</Empty>
+          : <Empty icon="list" title="No classes match">Change the filters above.</Empty>) : <>
         <table>
           <thead><tr><th>Section</th><th>Subject</th><th>Teacher</th><th>Department</th><th>Students</th><th>Type of class (decides the form)</th><th>Evaluated?</th><th /></tr></thead>
           <tbody>{rows.map((s) => (

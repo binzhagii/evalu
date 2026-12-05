@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
-import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, missingUbDepartments, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoles, evaluateeRoleName, accessRoleName, targetType, targetTypesOf } from '../lib/logic';
+import { ROLES, POSITIONS, localDay, needsDept, deptName, plural, isNursingDept, nursingDepts, activeDepts, schoolDepts, isPastClass, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoles, evaluateeRoleName, accessRoleName, targetType, targetTypesOf } from '../lib/logic';
 import { Card, Select, Badge, Avatar, Empty, SaveInput, newestFirst, useNav, useNavArgs, usePages, useTab, Tabs, Screen, ask } from '../ui';
 
 /* ---------------- change your own password ---------------- */
@@ -264,55 +264,6 @@ function StaffImport() {
   );
 }
 
-/** HR adds, renames and removes departments. The type decides which weights a teacher's result uses. */
-function Departments() {
-  const { db, act } = useApp();
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState('college');
-  const [msg, setMsg] = useState('');
-  const people = (id) => db.users.filter((u) => u.dept === id).length;
-  const inUse = (id) => people(id) > 0 || db.sections.some((s) => s.dept === id) || db.instruments.some((i) => i.dept === id);
-  const add = async () => {
-    setMsg('');
-    if (!name.trim()) return setMsg('Type the department name first.');
-    if (await act('addDepartment', { name, kind })) { setMsg(`${name.trim()} added.`); setName(''); }
-  };
-  return (
-    <Card title={`Departments (${db.departments.length})`}>
-      {db.departments.length === 0 && <div className="note warn"><b>Add your departments first.</b> Every student, teacher and staff member belongs to one.</div>}
-      {missingUbDepartments(db).length > 0 && (
-        <div className="row">
-          <button className="ghost" onClick={async () => { setMsg(''); const r = await act('addUbDepartments'); if (r) setMsg(`${r.added} University of Baguio department(s) added.`); }}>
-            Add the {missingUbDepartments(db).length} missing UB department(s)
-          </button>
-          <span className="muted">{missingUbDepartments(db).map((d) => d.id).join(', ')}</span>
-        </div>
-      )}
-      <div className="row">
-        <input className="wide" placeholder="Department name, e.g. School of Nursing" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-        <Select value={kind} onChange={setKind}><option value="college">College</option><option value="basic">Basic Education</option></Select>
-        <button onClick={add}>Add department</button>
-      </div>
-      {msg && <div className="note">{msg}</div>}
-      {db.departments.length > 0 && (
-        <table>
-          <thead><tr><th>Department</th><th>Type</th><th>People</th><th /></tr></thead>
-          <tbody>{newestFirst(db.departments).map((d) => (
-            <tr key={d.id}>
-              <td><SaveInput className="wide" value={d.name} onSave={(v) => act('updateDepartment', { deptId: d.id, name: v })} /></td>
-              <td><Select value={d.kind} onChange={(v) => act('updateDepartment', { deptId: d.id, kind: v })}><option value="college">College</option><option value="basic">Basic Education</option></Select></td>
-              <td>{people(d.id)}</td>
-              <td><button className="ghost" disabled={inUse(d.id)} title={inUse(d.id) ? 'People, classes or forms still belong to this department' : ''}
-                onClick={async () => { if (await ask(`Delete ${d.name}?`, 'This department is removed from the list.', { ok: 'Delete department', danger: true })) act('deleteDepartment', { deptId: d.id }); }}>Delete</button></td>
-            </tr>
-          ))}</tbody>
-        </table>
-      )}
-      <p className="muted">Click a name to rename it. Department type supplies the starting evaluator groups and weights; HR can configure the approved scoring under Scoring &amp; calculation.</p>
-    </Card>
-  );
-}
-
 function EvaluatorGroups() {
   const { db, act } = useApp();
   const [name, setName] = useState('');
@@ -483,7 +434,7 @@ export function Accounts() {
   const list = newestFirst(db.users).filter((u) => (!role || (u.accessRoleId || u.role) === role) && (!dept || u.dept === dept) && (showInactive || u.active) && (!notYet || (u.active && u.mustChangePassword))
     && (!s || u.name.toLowerCase().includes(s) || u.username.toLowerCase().includes(s) || (u.email || '').toLowerCase().includes(s)));
   const { rows, bar } = usePages(list, `${role}|${dept}|${showInactive}|${notYet}|${s}`, 10);
-  const tabs = [['list', 'Accounts'], ['import', 'Import staff'], ['emails', 'Emails']];
+  const tabs = [['list', 'Accounts'], ['import', 'Import staff'], ['emails', 'Emails'], ['access', 'Access roles'], ['roles', 'Evaluation roles']];
   const resend = async (u) => { setMsg(''); const r = await act('resendAccountEmail', { userId: u.id }); if (r) setMsg(`The account email for ${r.name} (${r.email}) is in the outbox.`); };
   /** Everyone not signed in yet, with their first password: for a mail merge or printed slips. */
   const download = async () => {
@@ -509,19 +460,17 @@ export function Accounts() {
   return (
     <>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <div className="note">
+      {tab === 'list' && <div className="note">
         <b>Most student and teacher accounts are created when you import a class list.</b> Use this page for one person at a time, or to update a name, or reset a password. A new account's first password is the person's ID (student number or username); an email tells them, and they must create their own password at the first sign-in.
-      </div>
-
-      <Departments />
-      <AccessRoles />
-      <EvaluatorGroups />
+      </div>}
 
       {temp && <TempPasswordNote info={temp} onClose={() => setTemp(null)} />}
       {msg && <div className="note">{msg}</div>}
 
       {tab === 'import' && <StaffImport />}
       {tab === 'emails' && <Outbox />}
+      {tab === 'access' && <AccessRoles />}
+      {tab === 'roles' && <EvaluatorGroups />}
 
       {tab === 'list' && <Card title={`Accounts (${list.length})`} actions={<button onClick={() => { setAdding(true); setTemp(null); setMsg(''); }}>+ New account</button>}>
         <div className="row">

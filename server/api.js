@@ -23,7 +23,7 @@ import { logRequest, logError } from './log.js';
 import { dailyBackup } from './backup.js';
 
 // After these, evaluations in open periods follow by themselves (new classes, students, staff; dropped students).
-const FOLLOWED = new Set(['addClassTeacher', 'createPeriod', 'setPeriodDeadline', 'reopenPeriod', 'importClassList', 'importStaff', 'createUser', 'updateUser', 'setUserActive', 'createSection', 'updateSection', 'deleteSection', 'setSectionEvaluated', 'setExemptWords', 'moveDepartment', 'updateDepartment', 'updateEvaluatorGroup', 'activateFormula', 'useForm']);
+const FOLLOWED = new Set(['addClassTeacher', 'addUbTools', 'createPeriod', 'setPeriodDeadline', 'reopenPeriod', 'importClassList', 'importStaff', 'createUser', 'updateUser', 'setUserActive', 'createSection', 'updateSection', 'deleteSection', 'setSectionEvaluated', 'setExemptWords', 'moveDepartment', 'updateDepartment', 'updateEvaluatorGroup', 'activateFormula', 'useForm']);
 
 let automationDue = true; // a change was saved since the daily work last ran
 

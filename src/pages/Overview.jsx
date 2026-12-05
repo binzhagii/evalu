@@ -131,7 +131,7 @@ export function HROverview() {
       </div></>}
 
       {tab === 'release' && <Card title="Results release" actions={<button className="ghost" onClick={() => go('periods')}>Manage</button>}>
-        <table>
+        {db.periods.length === 0 ? <Empty icon="clock" title="No evaluation period yet">Results can be sent to the VPs and released after a period closes. Create a period under Dates &amp; release.</Empty> : <table>
           <thead><tr><th>Period</th><th>Status</th><th>Who can see results</th><th>VP approval</th></tr></thead>
           <tbody>
             {[...db.periods].reverse().map((p) => (
@@ -143,7 +143,7 @@ export function HROverview() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table>}
       </Card>}
     </>
   );

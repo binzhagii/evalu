@@ -500,7 +500,9 @@ export default function Reports() {
     if (tab === 'department' && dept && pid) act('logView', { periodId: pid, what: 'department' });
   }, [tab, selected, dept, pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!periods.length) return <Card><Empty icon="clock" title="No results released to you yet">Results appear here after HR closes a period and releases them.</Empty></Card>;
+  if (!periods.length) return <Card>{user.role === 'HR'
+    ? <Empty icon="clock" title="No closed evaluation period yet">Results appear here when an evaluation period closes.</Empty>
+    : <Empty icon="clock" title="No results released to you yet">Results appear here after HR closes a period and releases them.</Empty>}</Card>;
   const secRows = db.sections.flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
   const bySubject = {};
   secRows.forEach((s) => { (bySubject[s.section.subject] ||= []).push(s); });
