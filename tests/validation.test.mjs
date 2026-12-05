@@ -1391,11 +1391,11 @@ try {
       const change = (await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie })).status;
       return { login: s.status, mustChange: s.data.user?.mustChangePassword, data, change, after: (await call('/api/data', { cookie: s.cookie })).status };`, {}, seeded.dataDir));
   });
-  await tc('TC-155', 'Start from scratch (kept as built)', 'HR starts from scratch on the real server as before (two confirmations on the page, no password): only HR accounts stay; the UB tools stay', { ok: 200, onlyHr: true, tools: true }, async () => strip(await realServer(`
+  await tc('TC-155', 'Start from scratch', 'HR starts from scratch on the real server (two confirmations on the page, no password): only HR accounts stay; the evaluation tools and their questions are deleted', { ok: 200, onlyHr: true, tools: 0, questions: 0 }, async () => strip(await realServer(`
     const s = await call('/api/auth/login', { body: { username: 'hrmc', password: decryptText(JSON.parse(sql.prepare("SELECT temp_password t FROM users WHERE username = 'hrmc'").get().t)) } });
     await call('/api/actions/changePassword', { body: { newPassword: 'Kalinga-River9' }, cookie: s.cookie });
     const ok = (await call('/api/actions/startFromScratch', { body: {}, cookie: s.cookie })).status;
-    return { ok, onlyHr: sql.prepare("SELECT count(*) n FROM users WHERE role <> 'HR'").get().n === 0, tools: sql.prepare('SELECT count(*) n FROM instruments').get().n > 0 };`)));
+    return { ok, onlyHr: sql.prepare("SELECT count(*) n FROM users WHERE role <> 'HR'").get().n === 0, tools: sql.prepare('SELECT count(*) n FROM instruments').get().n, questions: sql.prepare('SELECT count(*) n FROM criteria').get().n };`)));
   await tc('TC-156', 'QA-05 Backups', 'The day\'s backup twice; the key beside it; the copy holds the same accounts', { first: true, again: null, key: true, sameAccounts: true }, async () => strip(await realServer(`
     const { dailyBackup } = await import(${mod('server/backup.js')});
     const fs = await import('node:fs'); const path = await import('node:path'); const { DatabaseSync } = await import('node:sqlite');
@@ -1558,6 +1558,17 @@ try {
     const u = await call('/api/auth/login', { body: { username: 'nobody.here@ubaguio.edu', password: 'whatever1' } });
     const w = await call('/api/auth/login', { body: { username: 'fac_a2', password: 'whatever1' } });
     return { unknown: u.data.error, wrongPassword: w.data.error };
+  });
+  await tc('TC-175', 'Start from scratch: tools', 'Start from scratch, then the server starts again (upgrade); then HR adds UB\'s tools back from Evaluation tools', { afterReset: [0, 0], afterRestart: [0, 0], addedBack: true, sameAsSample: true, restartKeeps: true }, async () => {
+    const x = lab(), sample = x.db.instruments.filter((i) => / \(UB tool\)/.test(i.name) || i.name.includes('UB')).length;
+    await x.run('startFromScratch');
+    const afterReset = [x.db.instruments.length, x.db.criteria.length];
+    upgradeData(x.db);
+    const afterRestart = [x.db.instruments.length, x.db.criteria.length];
+    const r = await x.run('addUbTools');
+    const n = x.db.instruments.length;
+    upgradeData(x.db);
+    return { afterReset, afterRestart, addedBack: r.ok && r.added > 0 && n === r.added, sameAsSample: n >= sample && sample > 0, restartKeeps: x.db.instruments.length === n };
   });
 } finally {
   server.close();

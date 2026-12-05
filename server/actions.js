@@ -1738,8 +1738,9 @@ export const actions = {
 
   /**
    * Start from scratch: removes every account except HR, and all departments, classes, periods,
-   * evaluations, results, notifications and imported records. Keeps the general evaluation forms,
-   * the criteria and the weights, so HR doesn't have to build them again. The audit log is never erased.
+   * evaluations, results, notifications and imported records, and every evaluation tool with its questions
+   * (HR builds its own, or adds UB's back with addUbTools). Scoring percentages, evaluator groups and rules stay.
+   * The audit log is never erased.
    */
   startFromScratch: {
     roles: HR,
@@ -1749,9 +1750,18 @@ export const actions = {
       for (const u of db.users) u.dept = null;
       // departments go back to the UB list (HR can still add, rename or remove them)
       Object.assign(db, { sections: [], periods: [], tasks: [], requests: [], pastResults: [], notifications: [], departments: structuredClone(UB_DEPARTMENTS) });
-      db.instruments = db.instruments.filter((i) => (!i.dept || db.departments.some((d) => d.id === i.dept)) && (i.active !== false || i.status));
-      if (!db.instruments.some((i) => i.name.includes(UB_FORM_MARK))) installUbForms(db);
-      return { removed };
+      const tools = db.instruments.length;
+      db.instruments = []; db.criteria = [];
+      db.settings = { ...(db.settings || {}), noUbTools: true }; // UB's tools are not put back by themselves when the server starts
+      return { removed, tools };
+    },
+  },
+  /** UB's own evaluation tools, added again after Start from scratch removed them (the ones already there are kept). */
+  addUbTools: {
+    roles: HR,
+    run(db) {
+      if (db.settings?.noUbTools) db.settings = { ...db.settings, noUbTools: false };
+      return { added: installUbForms(db) };
     },
   },
   /* ---------- HR: demo data ---------- */

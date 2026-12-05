@@ -392,7 +392,9 @@ try {
   assert.equal(n('departments'), 12, 'departments go back to the 12 UB departments');
   assert.equal((await act(hr, 'addUbDepartments')).data.result.added, 0, 'nothing missing');
   for (const t of ['sections', 'periods', 'tasks', 'responses', 'notifications', 'past_results', 'result_requests']) assert.equal(n(t), 0, `${t} emptied`);
-  assert.ok(n('instruments') > 0 && n('criteria') > 0 && n('group_weights') > 0, 'forms, criteria and weights kept');
+  assert.ok(n('instruments') === 0 && n('criteria') === 0, 'evaluation tools and their questions deleted');
+  assert.ok(n('group_weights') > 0, 'scoring percentages kept');
+  assert.ok((await act(hr, 'addUbTools')).data.result.added > 0 && n('instruments') > 0, "UB's tools can be added back");
   assert.equal((await tryLogin('ghost', 'demo1234')).status, 401);
   assert.equal((await call('/api/data', { cookie: hr })).status, 200, 'HR still signed in and can load the empty system');
   const nd = await act(hr, 'addDepartment', { name: 'School of Nursing', kind: 'college' });

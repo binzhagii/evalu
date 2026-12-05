@@ -57,6 +57,7 @@ export function upgradeData(db) {
   if (!db.rules.CI || (ciOld(db.rules.CI) && !hrDecided('CI'))) set(db.rules, 'CI', { ST: 40, DEAN: 40, CHAIR: 20 });
   for (const p of db.periods) if (p.status === 'open' && ciOld(p.rules?.CI) && !hrDecided('CI')) { p.rules.CI = { ST: 40, DEAN: 40, CHAIR: 20 }; changed = true; }
   const addForm = (tt, group, texts) => {
+    if (db.settings?.noUbTools) return; // HR started from scratch: no tool is added by itself
     if (db.instruments.some((i) => i.targetType === tt && i.group === group)) return;
     const items = texts.map((text) => {
       let c = db.criteria.find((x) => x.text === text);
@@ -109,7 +110,7 @@ export function upgradeData(db) {
   // UB's own evaluation tools (4-point scale), added once. They replace the sample forms;
   // forms HR made and every submitted evaluation stay as they are.
   // UB's tools, added once; tools added in later versions (e.g. the Program Chair's CI tools) are filled in too
-  if (installUbForms(db)) changed = true;
+  if (!db.settings?.noUbTools && installUbForms(db)) changed = true; // not after HR removed them (Start from scratch)
 
   // The low question line starts at 3.50 instead of 3.00 (once). Periods people already answered in keep the line they
   // were evaluated with; a period nobody answered yet, and new periods, use 3.50 unless HR saved a line of its own.
