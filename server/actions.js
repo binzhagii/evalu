@@ -804,7 +804,7 @@ export const actions = {
    */
   importClassList: {
     roles: HR,
-    async run(db0, { csv, dept, term, preview, drop, deptOf, replace }, _user, ctx) {
+    async run(db0, { csv, dept, term, preview, drop, deptOf, replace, mapping }, user, ctx) {
       // preview: check the whole file on a copy and report what would happen; nothing is saved
       const db = preview ? structuredClone(db0) : db0;
       if (typeof csv !== 'string' || !csv.trim()) fail('Paste or choose the class list first.');
@@ -815,7 +815,16 @@ export const actions = {
       // the department HR chose for the new students of a section (the file has none)
       const chosen = Object.fromEntries(Object.entries(deptOf && typeof deptOf === 'object' ? deptOf : {}).filter(([, v]) => v));
       for (const v of Object.values(chosen)) schoolDept(db, v);
-      const r = importClasses(db, { csv, listDept, term: t, drop: drop === true, deptOf: chosen, replace: Array.isArray(replace) && !preview ? replace : [] });
+      // HR's choice of what some columns hold ({ column number: field or '' }), from the Check file result
+      const FIELDS = new Set(['', 'section', 'subjectCode', 'subject', 'teacherName', 'teacher', 'studentId', 'studentName', 'studentLogin', 'type', 'studentDept']);
+      const map = mapping && typeof mapping === 'object' && !Array.isArray(mapping)
+        ? Object.fromEntries(Object.entries(mapping).filter(([k, v]) => /^\d{1,3}$/.test(k) && typeof v === 'string' && FIELDS.has(v)).slice(0, 200)) : null;
+      const r = importClasses(db, { csv, listDept, term: t, drop: drop === true, deptOf: chosen, replace: Array.isArray(replace) && !preview ? replace : [], mapping: map });
+      // HR changed how columns are read: the same choice is used next time for a file with the same column titles
+      if (!preview && map && r.fileCheck.custom && !r.fileCheck.stop) {
+        db.settings ||= {};
+        db.settings.importProfiles = { ...(db.settings.importProfiles || {}), [r.fileCheck.signature]: { mapping: r.fileCheck.mapping, at: new Date().toISOString(), by: user?.name || '' } };
+      }
       // column titles that are not recognised: nothing is read or saved (the Check file result names the missing columns)
       if (r.fileCheck.stop && !preview) fail(`Missing column(s): ${r.fileCheck.missing.map((m) => m.label).join(', ')}. Check the file first.`);
       const suggested = db.sections.filter((s) => (s.term || null) === t && suggestClassType(db, s)).length;

@@ -288,24 +288,47 @@ function Problems({ list }) {
   return <ul className="file-problems">{list.map((p, i) => <li key={i}><b>{p.count === 1 ? `Row ${p.rows}` : `Rows ${p.rows}`}</b>{p.count > 1 ? ` (${p.count} rows)` : ''}: {p.text}</li>)}</ul>;
 }
 
-/** Check file: every column of the file and what it is read as, the needed columns it lacks, and the problems grouped. */
-function FileCheck({ fc }) {
+// what a column of a class list can be read as (the same names as on the server, server/imports.js)
+const CLASS_FIELD_LABELS = { section: 'Section code', subjectCode: 'Subject code', subject: 'Subject', teacherName: 'Teacher name', teacher: 'Teacher email', studentId: 'Student ID', studentName: 'Student name', studentLogin: 'Student UB email', type: 'Type of class', studentDept: 'Student department' };
+
+/**
+ * Check file: how the file is laid out, every column and what it is read as (HR can change it: onMap), the needed
+ * columns it lacks, the first rows as evalU reads them, and the problems grouped.
+ */
+function FileCheck({ fc, onMap, busy }) {
   if (!fc) return null;
+  const canChange = onMap && fc.titled && fc.layout !== 'wide';
   return (
     <div className="file-check">
-      {fc.stop && <p><b>evalU can't read this file yet.</b> These needed columns were not found: {fc.missing.map((m, i) => <span key={m.field}>{i ? ', ' : ''}<b>{m.label}</b>{m.why ? ` (${m.why})` : ''}</span>)}. Rename those column titles in the file, for example to <code>section code</code> or <code>teacher email</code>, then check it again. Nothing was read or saved.</p>}
+      {fc.stop && <p><b>evalU can't read this file yet.</b> These needed columns were not found: {fc.missing.map((m, i) => <span key={m.field}>{i ? ', ' : ''}<b>{m.label}</b>{m.why ? ` (${m.why})` : ''}</span>)}. {canChange ? 'Choose below what those columns are, or rename' : 'Rename'} those column titles in the file (for example to <code>section code</code> or <code>teacher email</code>) and check it again. Nothing was read or saved.</p>}
+      {fc.notes?.length > 0 && <ul className="file-notes">{fc.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
       <b>Columns in your file</b>{!fc.titled && <span className="muted"> · the file has no column titles, so the columns are read in the order of the example file</span>}
+      {canChange && <span className="muted"> · if a column is read wrongly, choose what it is: evalU checks the file again and remembers your choice for files with the same column titles</span>}
       <ul className="file-cols">
         {fc.columns.map((c, i) => (
           <li key={i} className={!c.field ? 'unused' : c.problems ? 'bad' : 'good'}>
             <Icon name={!c.field ? 'minus' : c.problems ? 'alert' : 'check'} size={14} />
-            <span><b>{c.title || `Column ${i + 1}`}</b> → {c.label || <span className="muted">not used (ignored)</span>}</span>
+            <span><b>{c.title || `Column ${i + 1}`}</b>{c.group && <span className="muted"> (class {c.group})</span>} → {canChange
+              ? <Select value={c.field || ''} disabled={busy} onChange={(v) => onMap(i, v)} aria-label={`What the column "${c.title}" is`}>
+                  <option value="">Not used</option>
+                  {Object.entries(CLASS_FIELD_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </Select>
+              : c.label || <span className="muted">not used (ignored)</span>}
+              {c.changed && <span className="muted"> · your choice</span>}
+              {c.alsoLike && <span className="warn-text"> · also looks like {CLASS_FIELD_LABELS[c.alsoLike]}</span>}</span>
             {c.field && !fc.stop && <span className={c.problems ? 'warn-text' : 'muted'}>{c.problems ? plural(c.problems, 'row') + ' with a problem' : 'no problems'}</span>}
           </li>
         ))}
         {fc.missing.map((m) => <li key={m.field} className="bad"><Icon name="alert" size={14} /><span><b>Missing:</b> {m.label}</span><span className="warn-text">{m.why || 'needed'}</span></li>)}
       </ul>
       {fc.notInFile?.length > 0 && <p className="small muted">Not in the file: {fc.notInFile.map((m) => `${m.label} (${m.why})`).join('; ')}.</p>}
+      {!fc.stop && fc.sample?.length > 0 && <>
+        <b>The first rows, as evalU reads them</b>
+        <table className="file-sample">
+          <thead><tr><th>Row</th><th>Section</th><th>Subject</th><th>Teacher</th><th>Student</th></tr></thead>
+          <tbody>{fc.sample.map((r, i) => <tr key={i}><td>{r.line}</td><td>{r.section}</td><td className="wrap-ok">{r.subject}</td><td className="wrap-ok">{r.teacher}</td><td className="wrap-ok">{r.student || <span className="muted">(class only)</span>}</td></tr>)}</tbody>
+        </table>
+      </>}
       {fc.problems.length > 0 && <><b>Problems</b><Problems list={fc.problems} /></>}
     </div>
   );
@@ -437,6 +460,13 @@ export function Classes() {
   const [deptOf, setDeptOf] = useState({}); // section → the department HR chose for its new students
   const [both, setBoth] = useState({}); // class → 'replaced' or 'both' (the same class with another teacher)
   const isReplaced = (x) => (both[x.id] || (x.likely ? 'replaced' : 'both')) === 'replaced';
+  // step 1: check the file (nothing is saved). mapping: HR's choice of what some columns are, or null to let evalU read them
+  const checkFile = async (mapping) => {
+    setBusy(true);
+    const r = await act('importClassList', { csv, dept: listDept, term, preview: true, ...(mapping && { mapping }) });
+    setBusy(false); setDeptOf({}); setBoth({});
+    if (r) setOut(r);
+  };
   const [term, setTerm] = useState(() => workingTerm(db)); // the semester HR works on
   const terms = [...new Set([workingTerm(db), nextTermOf(workingTerm(db)), ...db.sections.map((s) => s.term).filter(Boolean), term])].filter(Boolean).sort().reverse();
   const [msg, setMsg] = useState('');
@@ -492,6 +522,7 @@ export function Classes() {
         <p className="muted">Choose the class list file from the Registrar/ARC, or paste it below. It must be a CSV file (in Excel: <b>File → Save As → CSV</b>). One student per line. If the first row has the column names, the columns can be in any order:</p>
         <p><code>section code, subject, teacher name, teacher email, student ID, student name, student UB email</code> <span className="muted">and, if you have them: <code>subject code</code>, <code>type of class</code>, <code>student department</code></span></p>
         <p className="muted">Names like "Dela Cruz, Juan" are read when they are in quotes (Excel does this by itself). The same section can have several subjects and teachers, and students of other departments can be in a class. Classes that don't exist yet are created. <b>Teachers and students who don't have an account yet get one automatically.</b> New teachers are put in the department you choose. New students get the <code>student department</code> of the file; without it, the one of their teacher, and you can change that after checking the file. A student's first password is their <b>student ID</b>; a teacher's is the part of their email before the @ (for example <code>jdelacruz</code>). Everyone must change it when they first sign in. People who already have an account are just added to the class. Rows with a problem are listed and skipped.</p>
+        <p className="muted">Other column names work too (for example <i>Learner</i>, <i>Class Code</i>, <i>Instructor Email</i>), and so do lists with one row per class (students separated by |) or one row per student (a group of columns for each class). <b>1. Check file</b> shows how each column was read: if one is wrong, choose what it is, and evalU remembers your choice for files with the same column titles.</p>
         <div className="row">
           <label className="inline">Department of this list
             <Select value={listDept} onChange={setListDept}><option value="">Choose…</option>{schoolDepts(db).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></label>
@@ -503,12 +534,12 @@ export function Classes() {
         <textarea rows={6} value={csv} onChange={(e) => { setCsv(e.target.value); setOut(null); }} placeholder={SAMPLE_CLASS_LIST} aria-label="Class list (paste the CSV here)" />
         <div className="row">
           {/* step 1: check the file (nothing is saved); step 2: import */}
-          <button className="ghost" disabled={busy || !csv.trim() || !listDept} title={listDept ? '' : 'Choose the department first'} onClick={async () => { setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, preview: true }); setBusy(false); setDeptOf({}); setBoth({}); if (r) setOut(r); }}>1. Check file</button>
-          <button disabled={busy || !csv.trim() || !listDept || !out?.preview || out.fileCheck?.stop || term === '__none'} title={out?.fileCheck?.stop ? 'Some needed columns are missing' : out?.preview ? '' : 'Check the file first'} onClick={async () => { if (out.errorCount && !(await ask('Import with problem rows?', `${out.errorCount} row(s) have a problem and will be skipped. The other rows are imported.`, { ok: 'Import the good rows' }))) return; setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, drop, deptOf, replace: (out.teacherChanges || []).filter(isReplaced).map((x) => x.id) }); setBusy(false); setBoth({}); setDrop(false); setDeptOf({}); if (r) { setOut(r); if (!r.errorCount) setCsv(''); } }}>{busy ? 'Working… (big lists can take a minute)' : '2. Import class list'}</button>
+          <button className="ghost" disabled={busy || !csv.trim() || !listDept} title={listDept ? '' : 'Choose the department first'} onClick={() => checkFile(null)}>1. Check file</button>
+          <button disabled={busy || !csv.trim() || !listDept || !out?.preview || out.fileCheck?.stop || term === '__none'} title={out?.fileCheck?.stop ? 'Some needed columns are missing' : out?.preview ? '' : 'Check the file first'} onClick={async () => { if (out.errorCount && !(await ask('Import with problem rows?', `${out.errorCount} row(s) have a problem and will be skipped. The other rows are imported.`, { ok: 'Import the good rows' }))) return; setBusy(true); const r = await act('importClassList', { csv, dept: listDept, term, drop, deptOf, replace: (out.teacherChanges || []).filter(isReplaced).map((x) => x.id), ...(out.fileCheck?.mapping && { mapping: out.fileCheck.mapping }) }); setBusy(false); setBoth({}); setDrop(false); setDeptOf({}); if (r) { setOut(r); if (!r.errorCount) setCsv(''); } }}>{busy ? 'Working… (big lists can take a minute)' : '2. Import class list'}</button>
           {csv.trim() && <span className="muted">{csv.trim().split(/\r?\n/).filter((l) => l.trim() && !/^\s*section/i.test(l)).length} row(s) in the file</span>}</div>
         {out?.preview && (
           <div className={`note ${out.errorCount || out.fileCheck?.stop ? 'warn' : 'ok'}`}>
-            <FileCheck fc={out.fileCheck} />
+            <FileCheck fc={out.fileCheck} busy={busy} onMap={(i, field) => checkFile({ ...out.fileCheck.mapping, [i]: field })} />
             {!out.fileCheck?.stop && <><b>Check result (nothing saved yet):</b> {out.rows} row(s) read. Importing would create <b>{out.created} class(es)</b>, <b>{out.accounts} new student account(s)</b>{out.teachers ? <>, <b>{out.teachers} new teacher account(s)</b></> : ''}, add <b>{out.enrolled} enrolment(s)</b> and use <b>{out.existingStudents}</b> student(s) who already have an account.
             {out.duplicates > 0 && <> <b>{out.duplicates} duplicate row(s)</b> are counted once.</>}
             {out.errorCount > 0 ? <> <b>{plural(out.errorCount, 'row')} with a problem</b> would be skipped (see Problems above).</> : ' No problems found.'}</>}

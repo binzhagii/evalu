@@ -1512,7 +1512,7 @@ try {
 
     };
   });
-  await tc('TC-172', 'Check file', 'A class list with an extra column and the same non-UB teacher email on 3 rows; a file whose column titles are not recognised (Sec., Instructor Email Address); importing that file anyway', {
+  await tc('TC-172', 'Check file', 'A class list with an extra column and the same non-UB teacher email on 3 rows; a file whose column titles are not recognised (Code, Person); importing that file anyway', {
     columns: 8, unused: ['Remarks'], teacherProblems: 3, grouped: '3 rows: 2–4', stop: true, missing: ['Section code', 'Teacher email'], guessed: 0, refused: true, nothingSaved: true }, async () => {
     const x = lab();
     const head = 'section code,subject,teacher name,teacher email,student ID,student name,student UB email,Remarks';
@@ -1520,12 +1520,39 @@ try {
     const a = await x.run('importClassList', { dept: 'A', preview: true, csv: [head, ...[1, 2, 3].map((i) => row(i, 'jdc@gmail.com')), row(4, 'jdc@ubaguio.edu')].join('\n') });
     const fc = a.fileCheck, g = fc.problems[0];
     const before = { s: x.db.sections.length, u: x.db.users.length };
-    const odd = 'Sec.,Course Title,Instructor Email Address,Stud No,Learner\nIT-1,Web,teacher1@ubaguio.edu,20260001,Jeff';
+    const odd = 'Code,Course Title,Person,Num,Who\nIT-1,Web,teacher1@ubaguio.edu,20260001,Jeff';
     const b = await x.run('importClassList', { dept: 'A', preview: true, csv: odd });
     const c = await x.run('importClassList', { dept: 'A', csv: odd });
     return { columns: fc.columns.length, unused: fc.columns.filter((k) => !k.field).map((k) => k.title), teacherProblems: fc.columns.find((k) => k.field === 'teacher').problems,
       grouped: fc.problems.length === 1 ? `${g.count} rows: ${g.rows}` : fc.problems.length, stop: b.fileCheck.stop, missing: b.fileCheck.missing.map((m) => m.label),
       guessed: b.created + b.teachers + b.accounts, refused: !c.ok, nothingSaved: x.db.sections.length === before.s && x.db.users.length === before.u };
+  });
+  await tc('TC-174', 'Class list layouts', 'The same 5 classes of 3 students in 4 layouts (other column titles; one row per class with | lists; one row per student with a group of columns per class; enrolment records); then a file with teacher names only; HR changes a column and the choice is used again; unclear titles', {
+    sameEverywhere: '5 classes, 3 students, 5 teachers, 15 enrolments, 0 problems', layouts: ['rows', 'grouped', 'wide', 'rows'], namesOnly: { problems: 0, existing: 15, byName: true }, chosen: 'type', reused: true, unclear: true }, async () => {
+    const T = [['Teacher One', 'teacher1', 'Web Systems and Technologies 1', 'IT-WEBSYS1-A'], ['Teacher Two', 'teacher2', 'Computer Programming 2', 'IT-PROG2-A'], ['Teacher Three', 'teacher3', 'Database Management Systems 1', 'IT-DBMS1-A'], ['Teacher Four', 'teacher4', 'Networking 1', 'IT-NET1-A'], ['Teacher Five', 'teacher5', 'Systems Analysis and Design', 'IT-SAD1-A']];
+    const S = [['20260001', 'Jeff'], ['20260002', 'Krizza'], ['20260003', 'Yssa']];
+    const mail = (id) => `${id}@s.ubaguio.edu`, tm = (u) => `${u}@ubaguio.edu`;
+    const alt = ['Student Number,Learner,Institutional Email,Course Title,Class Code,Instructor Email,Instructor', ...T.flatMap(([n, u, c, k]) => S.map(([id, sn]) => [id, sn, mail(id), c, k, tm(u), n].join(',')))].join('\n');
+    const grouped = ['Section,Subject Description,Assigned Faculty,Faculty Contact,Enrolled Learners,Learner IDs (pipe-separated),Learner Names (pipe-separated),Learner Emails (pipe-separated)', ...T.map(([n, u, c, k]) => [k, c, n, tm(u), 3, S.map((x) => x[0]).join('|'), S.map((x) => x[1]).join('|'), S.map((x) => mail(x[0])).join('|')].join(','))].join('\n');
+    const pre = (k) => k.replace(/-/g, '_');
+    const wide = [['student ID', 'student name', 'student UB email', ...T.flatMap(([, , , k]) => ['Student_Name', 'Student_Email', 'Course', 'Instructor', 'Instructor_Email'].map((x) => `${pre(k)}_${x}`))].join(','), ...S.map(([id, sn]) => [id, sn, mail(id), ...T.flatMap(([n, u, c]) => [sn, mail(id), c, n, tm(u)])].join(','))].join('\n');
+    const enrol = ['Roster Entry Key,Offering Code,Learner ID,Course,Learner Full Name,Learner Login,Faculty Member,Faculty Work Email', ...T.flatMap(([n, u, c, k], i) => S.map(([id, sn], j) => [`ENR-${i * 3 + j}`, k, id, c, sn, mail(id), n, tm(u)].join(',')))].join('\n');
+    const names = ['Section,Evaluatee / Student,Subject,Evaluator / Teacher,Student Account', ...T.flatMap(([n, , c, k]) => S.map(([id, sn]) => [k, sn, c, n, mail(id)].join(',')))].join('\n');
+    const brief = (r) => `${r.created} classes, ${r.accounts} students, ${r.teachers} teachers, ${r.enrolled} enrolments, ${r.errorCount} problems`;
+    const checks = [];
+    for (const csv of [alt, grouped, wide, enrol]) { const r = await lab().run('importClassList', { dept: 'A', preview: true, csv }); checks.push(r); }
+    const x = lab();
+    await x.run('importClassList', { dept: 'A', csv: enrol });
+    const n = await x.run('importClassList', { dept: 'A', preview: true, csv: names });
+    const odd = 'Class Code,Course Title,Instructor Email,Learner,Institutional Email,Student Number,Kind\nIT-WEBSYS1-A,Web Systems and Technologies 1,teacher1@ubaguio.edu,Jeff,20260001@s.ubaguio.edu,20260001,Laboratory';
+    const first = await x.run('importClassList', { dept: 'A', preview: true, csv: odd });
+    await x.run('importClassList', { dept: 'A', csv: odd, mapping: { ...first.fileCheck.mapping, 6: 'type' } });
+    const again = await x.run('importClassList', { dept: 'A', preview: true, csv: odd });
+    const unclear = await x.run('importClassList', { dept: 'A', preview: true, csv: 'Code,Course Title,Person,Num,Who\nIT-1,Web,teacher1@ubaguio.edu,20260001,Jeff' });
+    const all = new Set(checks.map(brief));
+    return { sameEverywhere: all.size === 1 ? [...all][0] : [...all].join(' / '), layouts: checks.map((r) => r.fileCheck.layout),
+      namesOnly: { problems: n.errorCount, existing: n.existingStudents, byName: n.fileCheck.notes.some((t) => /by name/.test(t)) },
+      chosen: again.fileCheck.columns[6].field, reused: again.fileCheck.notes.some((t) => /saved/.test(t)), unclear: unclear.fileCheck.stop && unclear.created === 0 };
   });
   await tc('TC-173', 'Sign-in messages', 'Sign in with an email that has no account, then with an existing username and a wrong password', { unknown: 'No account uses this email or username. Check it, or ask the HRMC office.', wrongPassword: 'Incorrect password.' }, async () => {
     const u = await call('/api/auth/login', { body: { username: 'nobody.here@ubaguio.edu', password: 'whatever1' } });

@@ -820,3 +820,8 @@ table.fx-overview td.fx-dept button.link { font-weight:400; color:var(--mut); }
 .file-cols li.unused { color:var(--mut); }
 .file-problems { margin:4px 0 10px; padding-left:18px; }
 @media (max-width:600px) { .file-cols li { grid-template-columns:16px minmax(0, 1fr); } .file-cols li > span:last-child { grid-column:2; } .file-cols li.good > span:last-child { display:none; } }
+/* class-list check: how the file is laid out, the column choices, the first rows as read */
+.file-notes { margin:4px 0 10px; padding-left:18px; display:grid; gap:2px; }
+.file-cols li select { margin-left:4px; padding:3px 8px; font-size:13px; max-width:100%; }
+.file-sample { margin:6px 0 12px; font-size:13px; }
+.file-sample td, .file-sample th { padding:5px 8px; }

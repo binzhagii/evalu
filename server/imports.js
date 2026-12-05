@@ -44,27 +44,180 @@ export const CLASS_FIELDS = {
 };
 const FIXED_ORDER = { 7: ['section', 'subject', 'teacherName', 'teacher', 'studentId', 'studentName', 'studentLogin'], 6: ['section', 'subject', 'teacher', 'studentId', 'studentName', 'studentLogin'], 4: ['section', 'subject', 'teacher', 'studentLogin'] };
 const fixedFor = (n) => FIXED_ORDER[n >= 7 ? 7 : n === 6 ? 6 : 4];
-/**
- * Which column is which. A first row with column titles is read by its titles, in any order. A first row with an email
- * in it is data: the file has no titles and is read in the order of the example file. Titles that are not recognised
- * are never guessed by position: the check stops and says which needed columns it could not find.
- * columns: [{ title, field }] (field null = not used); missing: needed fields not found; stop: nothing can be read.
- */
-function classColumns(rows) {
-  const first = rows[0]?.cells || [];
-  const head = first.map((c) => c.toLowerCase().replace(/\s+/g, ' ').trim());
-  const at = {};
-  head.forEach((h, i) => { const k = Object.keys(COLUMNS).find((c) => !(c in at) && COLUMNS[c].test(h)); if (k) at[k] = i; });
-  const titled = Object.keys(at).length > 0 || !first.some((c) => c.includes('@'));
-  if (titled) {
-    const columns = first.map((title, i) => ({ title, field: Object.keys(at).find((k) => at[k] === i) || null }));
-    const missing = Object.keys(CLASS_FIELDS).filter((k) => CLASS_FIELDS[k].needed && !(k in at));
-    return { at: () => at, rows: rows.slice(1), columns, missing, titled: true, stop: missing.length > 0 };
+// ---------- which column is which ----------
+// Registrar files name their columns in many ways ("Student No.", "Learner ID", "Offering Code", "Faculty Work Email"…).
+// A title is read by the meaning of its words; when the words leave it open ("Instructor", "Learner"), the values decide
+// (emails, ID numbers or names). HR sees how every column was read and can change it; that choice is kept for files with
+// the same column titles. A title evalU can't place is never guessed: it is "not used", and a needed column that is not
+// found stops the check.
+const FIELD_ORDER = ['section', 'subjectCode', 'subject', 'teacherName', 'teacher', 'studentId', 'studentName', 'studentLogin', 'type', 'studentDept'];
+const CANON = Object.fromEntries(FIELD_ORDER.map((f, i) => [f, i])); // the order of the rows evalU builds itself (wide and grouped files)
+const wordsOf = (title) => String(title || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+const set = (s) => new Set(s.split(' '));
+const W = {
+  student: set('student students learner learners pupil pupils enrollee enrollees trainee trainees evaluatee'),
+  teacher: set('teacher teachers instructor instructors professor professors prof faculty adviser advisor lecturer evaluator'),
+  section: set('section sections class block offering sec'),
+  subject: set('subject subjects course courses descriptive'),
+  email: set('email emails mail login account username contact'),
+  name: set('name names fullname'),
+  id: set('id ids number no num'),
+  code: set('code no number num'),
+  count: set('count total enrolled size'),
+  dept: set('department dept school college'),
+  type: set('type'),
+};
+const isEmail = (v) => /@/.test(v), isUsername = (v) => /^[a-z0-9._-]{3,32}$/i.test(v) && !/\s/.test(v);
+const shareOf = (values, test) => { const f = values.filter(Boolean); return f.length ? f.filter(test).length / f.length : 0; };
+
+/** What one column holds, from its title and (when the title leaves it open) its values. null = not used. */
+function fieldOf(title, values) {
+  const w = wordsOf(title), has = (k) => w.some((x) => W[k].has(x)), filled = values.filter(Boolean);
+  if (!w.length) return null;
+  const counts = filled.length > 0 && filled.every((v) => /^\d{1,3}$/.test(v)); // "Enrolled learners: 3"
+  if (has('type') && (has('section') || w.length <= 3)) return 'type';
+  if (has('dept') && has('student')) return 'studentDept';
+  const student = has('student') && !has('teacher') ? true : has('teacher') && !has('student') ? false : null;
+  // "Evaluatee / Student" and "Evaluator / Teacher": the plain word (student, teacher) says which side it is
+  const side = student ?? (w.some((x) => ['student', 'students', 'learner', 'learners'].includes(x)) ? true : w.some((x) => ['teacher', 'teachers', 'instructor', 'faculty', 'professor'].includes(x)) ? false : null);
+  if (side === true) {
+    if (has('count') && counts) return null;
+    if (has('email')) return 'studentLogin';
+    if (has('name')) return 'studentName';
+    if (has('id')) return counts && !w.includes('id') && !w.includes('ids') ? null : 'studentId';
+    if (counts) return null;
+    if (shareOf(filled, isEmail) >= 0.5) return 'studentLogin';
+    if (shareOf(filled, (v) => /^\d{4,}$/.test(v)) >= 0.5) return 'studentId';
+    if (shareOf(filled, (v) => isUsername(v) && /[0-9_.]/.test(v)) >= 0.5) return 'studentLogin'; // usernames such as st_b01
+    return 'studentName';
   }
-  const n = Math.max(...rows.map((r) => r.cells.length)), order = fixedFor(n);
-  const columns = Array.from({ length: n }, (_, i) => ({ title: `Column ${i + 1}`, field: order[i] || null }));
-  const by = Object.fromEntries(Object.entries(FIXED_ORDER).map(([k, list]) => [k, Object.fromEntries(list.map((f, i) => [f, i]))]));
-  return { at: (cells) => (cells.length >= 7 ? by[7] : cells.length === 6 ? by[6] : by[4]), rows, columns, missing: [], titled: false, stop: false };
+  if (side === false) {
+    if (has('email')) return 'teacher';
+    if (has('name')) return 'teacherName';
+    if (shareOf(filled, (v) => isEmail(v) || isUsername(v)) >= 0.5) return 'teacher';
+    return 'teacherName';
+  }
+  if (has('section')) return 'section';
+  if (has('subject')) return has('code') ? 'subjectCode' : 'subject';
+  if (w.join(' ') === 'descriptive title') return 'subject';
+  // no person word: "Institutional Email", "Name", "ID Number"
+  if (has('email')) return shareOf(filled, (v) => /@s\./i.test(v)) >= 0.5 ? 'studentLogin' : shareOf(filled, isEmail) >= 0.5 ? 'teacher' : null;
+  if (has('name') && !has('code')) return 'studentName';
+  if (has('id') && w.some((x) => x === 'id' || x === 'ids') || /^(id|student) (no|number)$/.test(w.join(' '))) return 'studentId';
+  return null;
+}
+
+/** Column titles in a form that stays the same when only spacing or capitals change: the key of a saved choice. */
+export const fileSignature = (titles) => titles.map((t) => wordsOf(t).join(' ')).join('|');
+
+/**
+ * Reads the layout and the columns of a class list.
+ *  - rows: one row per student and class (the usual list)
+ *  - grouped: one row per class, the students listed in one cell ("20260001|20260002")
+ *  - wide: one row per student, a group of columns per class ("IT_DBMS1_A_Course", "IT_DBMS1_A_Instructor"…)
+ * mapping: HR's choice for some columns ({ index: field or '' }), or a choice saved for this file's titles (profile).
+ * Returns { layout, rows: [{ line, cells }], at(cells) → field indexes, columns, missing, titled, stop, notes, mapping, custom }.
+ */
+function readClassFile(rows, { mapping = null, profile = null } = {}) {
+  const first = rows[0]?.cells || [];
+  // a first row with an email in it and none of the usual titles is data, as before (a name like "Teacher One" is not a title)
+  const known = first.some((c) => Object.values(COLUMNS).some((re) => re.test(c.toLowerCase().replace(/\s+/g, ' ').trim())));
+  if (!known && first.some((c) => c.includes('@'))) {
+    // no column titles: read in the order of the example file (as before)
+    const n = Math.max(...rows.map((r) => r.cells.length)), order = fixedFor(n);
+    const columns = Array.from({ length: n }, (_, i) => ({ title: `Column ${i + 1}`, field: order[i] || null }));
+    const by = Object.fromEntries(Object.entries(FIXED_ORDER).map(([k, list]) => [k, Object.fromEntries(list.map((f, i) => [f, i]))]));
+    return { layout: 'rows', at: (cells) => (cells.length >= 7 ? by[7] : cells.length === 6 ? by[6] : by[4]), rows, columns, missing: [], titled: false, stop: false, notes: [], mapping: null, custom: false };
+  }
+  const data = rows.slice(1), notes = [];
+  const valuesOf = (i) => data.slice(0, 200).map((r) => (r.cells[i] || '').trim());
+
+  // one row per student, a group of columns per class: the same column names after a class code
+  const vocab = new Set(Object.values(W).flatMap((s) => [...s]).concat(['title', 'description', 'ub', 'work', 'full']));
+  const split = first.map((title) => {
+    const parts = String(title).split(/[_\s]+/).filter(Boolean);
+    let k = parts.length;
+    while (k > 0 && vocab.has(parts[k - 1].toLowerCase())) k--;
+    // "student ID" is all known words (no class code in front); "IT_DBMS1_A_Course" has the code IT_DBMS1_A
+    return k < parts.length && k > 0 ? { prefix: parts.slice(0, k).join('_'), suffix: parts.slice(k).join(' ') } : null;
+  });
+  const prefixes = new Map();
+  split.forEach((s, i) => { if (s && fieldOf(s.suffix, valuesOf(i))) (prefixes.get(s.prefix) || prefixes.set(s.prefix, []).get(s.prefix)).push(i); });
+  const groups = [...prefixes.entries()].filter(([, cols]) => cols.length >= 2);
+  if (groups.length >= 2 && groups.every(([, cols]) => cols.length >= 2)) {
+    const inGroup = new Set(groups.flatMap(([, cols]) => cols));
+    const base = {}; // columns for every class (the student's own ID, name, email)
+    first.forEach((t, i) => { if (!inGroup.has(i)) { const f = fieldOf(t, valuesOf(i)); if (f && !(f in base)) base[f] = i; } });
+    const classes = groups.map(([prefix, cols]) => {
+      const at = {};
+      for (const i of cols) { const f = fieldOf(split[i].suffix, valuesOf(i)); if (f && !(f in at)) at[f] = i; }
+      return { prefix, code: prefix.replace(/_/g, '-'), at };
+    });
+    const out = [];
+    for (const { line, cells } of data) {
+      for (const c of classes) {
+        if (Object.values(c.at).every((i) => !(cells[i] || '').trim())) continue; // this student is not in that class
+        const v = (f) => (c.at[f] != null ? cells[c.at[f]] : base[f] != null ? cells[base[f]] : '') || '';
+        const row = FIELD_ORDER.map((f) => (f === 'section' ? (c.at.section != null ? v('section') : c.code) : v(f)));
+        out.push({ line, cells: row });
+      }
+    }
+    const columns = first.map((title, i) => {
+      const g = classes.find((c) => Object.values(c.at).includes(i));
+      const f = g ? Object.keys(g.at).find((k) => g.at[k] === i) : Object.keys(base).find((k) => base[k] === i);
+      return { title, field: f || null, group: g?.code || null };
+    });
+    notes.push(`One row per student, with a group of columns for each class: ${classes.length} classes (${classes.map((c) => c.code).join(', ')}). Each student is put in the classes whose columns are filled in.`);
+    if (classes.some((c) => c.at.section == null)) notes.push(`The section codes come from the column titles, with _ read as - (for example ${classes[0].prefix} → ${classes[0].code}).`);
+    const found = new Set([...Object.keys(base), ...classes.flatMap((c) => Object.keys(c.at)), 'section']);
+    return finish({ layout: 'wide', rows: out, at: () => CANON, columns, found, notes, mapping: null, custom: false });
+  }
+
+  // one column per field: from the titles, then HR's choices (or the ones saved for these titles)
+  const auto = first.map((title, i) => {
+    const h = String(title).toLowerCase().replace(/\s+/g, ' ').trim();
+    const old = Object.keys(COLUMNS).find((k) => COLUMNS[k].test(h));
+    if (!old) return fieldOf(title, valuesOf(i));
+    // the titles evalU always read keep their meaning, except a bare "Teacher" or "Student" column that holds names
+    const values = valuesOf(i);
+    if (old === 'teacher' && !/(email|username|id)/.test(h) && shareOf(values, (v) => /\s/.test(v) && !isEmail(v)) >= 0.5) return 'teacherName';
+    if (old === 'studentLogin' && !/email/.test(h) && shareOf(values, (v) => !isEmail(v) && !/[0-9_.]/.test(v)) >= 0.5) return 'studentName';
+    return old;
+  });
+  const chosen = mapping || profile?.mapping || null;
+  const fields = auto.map((f, i) => (chosen && Object.hasOwn(chosen, i) ? chosen[i] || null : f));
+  const custom = !!chosen && fields.some((f, i) => f !== auto[i]);
+  if (!mapping && profile && custom) notes.push(`Using the column choices saved for this kind of file${profile.by ? ` by ${profile.by}` : ''}${profile.at ? ` on ${new Date(profile.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}` : ''}.`);
+  // a field read from two columns: HR's choice wins, then the first column
+  const at = {}, twice = new Set();
+  const order = fields.map((f, i) => i).sort((a, b) => Number(fields[b] !== auto[b]) - Number(fields[a] !== auto[a]) || a - b);
+  for (const i of order) { const f = fields[i]; if (!f) continue; if (f in at) twice.add(i); else at[f] = i; }
+  const columns = first.map((title, i) => ({ title, field: twice.has(i) ? null : fields[i], ...(twice.has(i) && { alsoLike: fields[i] }), ...(fields[i] !== auto[i] && { changed: true }) }));
+  if (twice.size) notes.push(`${[...twice].map((i) => `"${first[i]}"`).join(', ')} also look${twice.size === 1 ? 's' : ''} like a column that is already read, so ${twice.size === 1 ? 'it is' : 'they are'} not used. Change it below if needed.`);
+
+  // one row per class, the students listed in one cell
+  const listSep = /\s*[|;]\s*/;
+  const lists = Object.entries(at).filter(([f, i]) => ['studentId', 'studentName', 'studentLogin'].includes(f) && shareOf(valuesOf(i), (v) => listSep.test(v)) >= 0.5).map(([, i]) => i);
+  let out = data, layout = 'rows', problems = [];
+  if (lists.length) {
+    layout = 'grouped';
+    out = [];
+    for (const { line, cells } of data) {
+      const parts = lists.map((i) => (cells[i] || '').split(listSep).map((x) => x.trim()).filter(Boolean));
+      const n = Math.max(...parts.map((p) => p.length));
+      if (parts.some((p) => p.length !== n)) { problems.push({ line, field: 'studentLogin', text: 'the lists of students in this row are not the same length (IDs, names and emails must match one to one).' }); continue; }
+      for (let k = 0; k < n; k++) { const c = [...cells]; lists.forEach((i, j) => { c[i] = parts[j][k]; }); out.push({ line, cells: c }); }
+    }
+    notes.push(`One row per class, with the students listed in one cell (separated by | or ;): ${data.length} classes, ${out.length} student rows.`);
+  }
+  return finish({ layout, rows: out, at: () => at, columns, found: new Set(Object.keys(at)), notes, mapping: Object.fromEntries(fields.map((f, i) => [i, f || ''])), custom, auto, problems });
+}
+/** The needed columns that were not found: a section, a subject, and the teacher's email or name. */
+function finish(r) {
+  const missing = ['section', 'subject', 'teacher'].filter((k) => !(r.found.has(k) || (k === 'teacher' && r.found.has('teacherName'))));
+  if (r.found.has('teacherName') && !r.found.has('teacher')) r.notes.push('The file has teacher names but no teacher emails: each name is matched to the one teacher account with exactly that name.');
+  if (r.found.has('studentLogin') && !r.found.has('studentId')) r.notes.push('There is no student ID column: a new student\'s ID (their username and first password) is taken from their UB email, the part before the @.');
+  return { ...r, titled: true, missing, stop: missing.length > 0 };
 }
 /**
  * The same problem on many rows, once: "Rows 2-13 (12 rows): ..." with the values it was about.
@@ -117,7 +270,7 @@ const findDept = (db, v) => { const s = plain(v); return s ? db.departments.find
  * teacherChanges: classes of this department that are in the file with another teacher. replace: the ones HR says were
  * replaced (see replaceTeacher); for the others both teachers stay.
  */
-export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, replace = [] }) {
+export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, replace = [], mapping = null }) {
   const excluded = exemptPattern(exemptWords(db));
   const errors = [], problems = [], warnings = [], fresh = [], freshTeachers = [];
   const unknownDept = new Map(); // new student -> their classes in the file
@@ -134,8 +287,13 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
   const key = (s) => [plain(s.code), plain(s.subject), s.facultyId, s.classType || ''].join('|');
   for (const s of db.sections) if ((s.term || null) === (term || null)) classes.set(key(s), s);
 
-  const read = classColumns(parseCsv(csv));
+  const parsed = parseCsv(csv);
+  const signature = fileSignature(parsed[0]?.cells || []);
+  const read = readClassFile(parsed, { mapping, profile: db.settings?.importProfiles?.[signature] || null });
   const { at } = read, rows = read.stop ? [] : read.rows; // titles not recognised: nothing is guessed
+  for (const p of read.problems || []) { problems.push(p); errors.push(`Row ${p.line}: ${p.text}`); }
+  let byName = 0, idFromEmail = 0;
+  const sample = [];
   for (const { line, cells } of rows) {
     const col = at(cells), get = (k) => (col[k] == null ? '' : cells[col[k]] || '');
     // field: the column the problem is in; text: {v} is the value it is about (grouped on the Check file result)
@@ -143,7 +301,7 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
     const comma = cells.length > 8 ? ' If names have a comma, put them in quotes: "Dela Cruz, Juan".' : '';
     const code = get('section'), fac = get('teacher');
     const subject = [get('subjectCode'), get('subject')].filter(Boolean).join(' – ');
-    const empty = ['section', 'subject', 'teacher'].filter((k) => !(k === 'subject' ? subject : get(k)));
+    const empty = ['section', 'subject', 'teacher'].filter((k) => !(k === 'subject' ? subject : k === 'teacher' ? get('teacher') || get('teacherName') : get(k)));
     if (empty.length) { bad(empty[0], `has no ${empty.map((k) => CLASS_FIELDS[k].label.toLowerCase()).join(', ')}.`); continue; }
     if (code.length > 40) { bad('section', 'the section code is too long.'); continue; }
     if (subject.length > 120) { bad('subject', 'the subject is too long.'); continue; }
@@ -152,6 +310,12 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
 
     let f = login(fac);
     const tname = get('teacherName');
+    if (!f && !fac && tname) {
+      // no teacher email in the file: the one teacher account with exactly this name (never a guess between several)
+      const same = db.users.filter((u) => isTeacher(u) && plain(u.name) === plain(tname));
+      if (same.length !== 1) { bad('teacherName', same.length ? '{v} is the name of more than one teacher. Add a teacher email column.' : "{v} has no account in evalU. Add the teacher's UB email column, or create the teacher under People & sign-in.", tname); continue; }
+      f = same[0]; byName++;
+    }
     if (!f && tname) {
       // a new teacher: a Faculty account in the department of this list
       const temail = fac.toLowerCase(), uname = temail.split('@')[0];
@@ -168,7 +332,11 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
     let s = classes.get(key(want)) || (!get('type') && [...classes.values()].find((x) => plain(x.code) === plain(code) && plain(x.subject) === plain(subject) && x.facultyId === f.id));
 
     let st = null, isGuess = false;
-    const sid = get('studentId').toLowerCase(), sname = get('studentName'), semail = get('studentLogin').toLowerCase();
+    const semail = get('studentLogin').toLowerCase(), sname = get('studentName');
+    // no student ID column: a new student's ID is the part of their UB email before the @ (20260001@s.ubaguio.edu)
+    let sid = get('studentId').toLowerCase();
+    if (!sid && sname && semail.includes('@') && !login(semail)) { sid = semail.split('@')[0]; idFromEmail++; }
+    if (sample.length < 4) sample.push({ line, section: code, subject, teacher: tname || fac, student: [sname, sid, semail].filter(Boolean).join(' · ') });
     if (sid || sname) {
       st = login(semail) || login(sid);
       if (!st) {
@@ -249,7 +417,10 @@ export function importClasses(db, { csv, listDept, term, drop, deptOf = {}, repl
   const notEvaluated = filed.filter((s) => isExemptSection(s));
   const columns = read.columns.map((c) => ({ ...c, label: c.field ? CLASS_FIELDS[c.field].label : null, problems: c.field ? problems.filter((e) => e.field === c.field).length : 0 }));
   const found = new Set(columns.map((c) => c.field));
-  const fileCheck = { titled: read.titled, stop: read.stop, columns,
+  const notes = [...(read.notes || [])];
+  if (byName) notes.push(`${byName} row(s) found their teacher by name.`);
+  if (idFromEmail) notes.push(`${idFromEmail} row(s) of new students take their ID from the UB email.`);
+  const fileCheck = { titled: read.titled, stop: read.stop, columns, layout: read.layout, notes, sample, signature, mapping: read.mapping, custom: !!read.custom,
     missing: read.missing.map((k) => ({ field: k, label: CLASS_FIELDS[k].label, why: CLASS_FIELDS[k].why || '' })),
     // not needed for every file, but good to know
     notInFile: ['teacherName', 'studentId', 'studentName', 'studentLogin'].filter((k) => !found.has(k) && !read.stop).map((k) => ({ field: k, label: CLASS_FIELDS[k].label, why: CLASS_FIELDS[k].why || '' })),
