@@ -23,7 +23,7 @@ import { logRequest, logError } from './log.js';
 import { dailyBackup } from './backup.js';
 
 // After these, evaluations in open periods follow by themselves (new classes, students, staff; dropped students).
-const FOLLOWED = new Set(['addClassTeacher', 'addUbTools', 'createPeriod', 'setPeriodDeadline', 'reopenPeriod', 'importClassList', 'importStaff', 'createUser', 'updateUser', 'setUserActive', 'createSection', 'updateSection', 'deleteSection', 'setSectionEvaluated', 'setExemptWords', 'moveDepartment', 'updateDepartment', 'updateEvaluatorGroup', 'activateFormula', 'useForm']);
+const FOLLOWED = new Set(['addClassTeacher', 'addUbTools', 'createPeriod', 'openPeriod', 'setPeriodTools', 'setPeriodDeadline', 'reopenPeriod', 'importClassList', 'importStaff', 'createUser', 'updateUser', 'setUserActive', 'createSection', 'updateSection', 'deleteSection', 'setSectionEvaluated', 'setExemptWords', 'moveDepartment', 'updateDepartment', 'updateEvaluatorGroup', 'activateFormula', 'useForm']);
 
 let automationDue = true; // a change was saved since the daily work last ran
 
@@ -107,7 +107,7 @@ function logResultViews(db, user) {
   const now = Date.now();
   for (const p of db.periods) {
     const what = canSeeAll(user, p) ? 'all results' : canSeeDept(user, p) ? 'department results' : canSeeOwn(user, p) ? 'own results' : null;
-    if (!what || (user.role === 'HR' && p.status === 'open')) continue;
+    if (!what || (user.role === 'HR' && p.status !== 'closed')) continue;
     const k = `${user.id}|${p.id}`;
     if (now - (lastView.get(k) || 0) < 30 * 60 * 1000) continue;
     lastView.set(k, now);

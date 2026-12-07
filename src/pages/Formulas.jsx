@@ -186,7 +186,7 @@ function Category({ tt, dept, bar, onOpen, onUnsaved }) {
   const back = (then = null) => { setScreen(then); window.scrollTo(0, 0); };
   const added = (r) => {
     back(); setRev((n) => n + 1); setPart('formula');
-    setMsg(r.toolReady ? `${r.name} is in the new formula.` : <>{r.name} is in the new formula. Next: finish its tool and click "Use this version", then send the formula to the VP. <button className="link" onClick={() => go('forms', { toolId: r.toolId })}>Open its tool</button></>);
+    setMsg(r.toolReady ? `${r.name} is in the new formula.` : <>{r.name} is in the new formula. Next: finish its tool (click "Finish tool"), then send the formula to the VP. <button className="link" onClick={() => go('forms', { toolId: r.toolId })}>Open its tool</button></>);
   };
   if (screen === 'add') return <AddGroup who={who} tt={tt} dept={dept} base={working ? working.config : baseline} first={groupId} onDone={added} onCancel={() => back()} onNewGroup={() => back('new')} />;
   if (screen === 'group' || screen === 'new') return <GroupForm g={screen === 'group' ? db.evaluatorGroups.find((x) => x.id === groupId) : null} backTo={screen === 'new' ? 'Back to adding a group' : `Back to ${name}`} onCancel={() => back(screen === 'new' ? 'add' : null)} onDone={(r) => { if (screen === 'new') { setGroupId(r.id); back('add'); } else back(); }} />;

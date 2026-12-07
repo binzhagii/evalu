@@ -3,6 +3,7 @@
 import {
   TARGET_TYPES, activeDepts, closesAt, deptsToConfirm, deadlinePassed, notStarted, inTerm, suggestClassType, termLabel, termOf, today, workingTerm, computeAll, deptWarnings, currentPolicy, missingEvaluations, formulaFor, hasFinal, isEvaluatee, isExemptSection, methodOf, needsPlan,
   participationForecast, pendingApprovals, periodCovers, plural, policyFor, stageAtLeast, targetType, toolName, toolProblems, toolStatus, targetsOf, personIn,
+  periodToolCheck, groupName, evaluateeRoleName, canFinish,
 } from './logic.js';
 
 /** The categories with people but without percentages (of a period: only the people rated in it). */
@@ -15,7 +16,7 @@ function unsetCategories(db, p = null) {
   });
 }
 /** The period the checklist is about: the newest open one, else the newest one. */
-export const cyclePeriod = (db) => [...db.periods].reverse().find((p) => p.status === 'open') || db.periods.at(-1) || null;
+export const cyclePeriod = (db) => { const list = [...db.periods].reverse(); return list.find((p) => p.status === 'open') || list.find((p) => p.status === 'preparing') || list[0] || null; };
 
 /**
  * The steps of a semester, in order: [{ key, group, title, page, label, done, detail }].
@@ -23,9 +24,12 @@ export const cyclePeriod = (db) => [...db.periods].reverse().find((p) => p.statu
  * The first step that is not done is the next one to do.
  */
 export function cycleSteps(db, p) {
-  const open = p?.status === 'open', closed = p?.status === 'closed';
-  const broken = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && toolProblems(i).length);
-  const drafts = db.instruments.filter((i) => toolStatus(i) === 'draft').length;
+  const open = p?.status === 'open', closed = p?.status === 'closed', preparing = p?.status === 'preparing';
+  // the tools of the period (it has a list of its own); with no period yet, every tool in use
+  const check = p ? periodToolCheck(db, p) : null;
+  const broken = check ? check.broken : db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && toolProblems(i).length);
+  const lacking = check ? check.missing : [];
+  const drafts = check ? check.notReady.length : db.instruments.filter((i) => toolStatus(i) === 'draft').length;
 
   const unset = unsetCategories(db, p); // a period that leaves the leaders out (FR24) is not held up by their percentages
   const waitingVp = (db.formulas || []).filter((f) => f.status === 'pending').length;
@@ -49,15 +53,22 @@ export function cycleSteps(db, p) {
   const noPlan = low.filter((r) => !(db.plans || []).some((x) => x.targetId === r.targetId && x.periodId === p.id)).length;
 
   const S = (key, group, title, page, label, done, detail) => ({ key, group, title, page, label, done, detail });
+  const toolsDetail = !p ? 'Create the period first, then choose its tools.'
+    : closed ? `${plural(check.keys.length, 'tool')} used in this period`
+    : !check.keys.length ? 'This period has no tools yet: copy them or add them.'
+      : broken.length ? `Needs fixing: ${broken.map((i) => toolName(db, i)).join(', ')}`
+        : drafts ? `${plural(drafts, 'tool is', 'tools are')} still a draft`
+          : lacking.length ? `No tool for: ${lacking.slice(0, 3).map((m) => `${evaluateeRoleName(db, m.targetType)} by ${groupName(db, m.group)}`).join(', ')}${lacking.length > 3 ? '…' : ''}`
+            : `${plural(check.keys.length, 'tool')}, every evaluation has one`;
   return [
-    S('tools', 'Prepare', 'Check the evaluation tools', 'forms', 'Evaluation tools', !broken.length,
-      broken.length ? `Needs fixing: ${broken.map((i) => toolName(db, i)).join(', ')}` : `Every tool in use is complete${drafts ? ` · ${plural(drafts, 'draft')} not used yet` : ''}`),
+    S('period', 'Prepare', 'Create the evaluation period', 'periods', 'Dates & release', !!p, p ? `${p.name}${preparing ? ' (being prepared)' : ''}` : 'Choose the school year, semester and dates.'),
+    S('tools', 'Prepare', "Choose the period's evaluation tools", 'periods', 'Dates & release', !!p && (closed || (check.keys.length > 0 && !broken.length && !drafts && !lacking.length)), toolsDetail),
     S('scoring', 'Prepare', 'Check the scoring of every category', 'formulas', 'Scoring & calculation', !unset.length,
       unset.length ? `Percentages not set: ${unset.map((t) => TARGET_TYPES[t]).join(', ')}` : `Every category has its percentages${waitingVp ? ` · ${plural(waitingVp, 'formula')} waiting for the VP` : ''}`),
     S('rules', 'Prepare', 'Check the evaluation rules', 'policy', 'Evaluation rules', null, version ? `Rules version ${version}. Change them only when HRMC changes its policy.` : "UB's starting rules. Change them only when HRMC changes its policy."),
     S('classes', 'Prepare', 'Import the class lists', 'classes', 'Class lists', classes.length > 0 && !empty.length,
       !classes.length ? 'Import them from the Registrar or ARC during or after the first grading period, when students who dropped are no longer on the list.' : empty.length ? `${plural(empty.length, 'class has', 'classes have')} no students: ${empty.slice(0, 4).map((s) => s.code).join(', ')}${empty.length > 4 ? '…' : ''}` : `${plural(classes.length, 'class', 'classes')} of ${p ? termLabel(termOf(p.name)) : termLabel(workingTerm(db))}.${heads.length ? ` ${plural(heads.length, 'department')} with a missing rater: ${heads.slice(0, 3).map((d) => d.name).join(', ')}${heads.length > 3 ? '…' : ''}.` : ''}`),
-    S('period', 'Run', 'Create the evaluation period', 'periods', 'Dates & release', !!p, p ? p.name : 'Choose the school year, semester and dates.'),
+    S('open', 'Run', 'Open the period', 'periods', 'Dates & release', !!p && !preparing, !p || preparing ? 'When everything above is ready. Evaluations start on its start date.' : notStarted(p) ? `Opens by itself on ${new Date(`${p.startDate}T00:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}` : 'Open'),
     S('tasks', 'Run', 'Evaluations are created by themselves', 'assign', 'Evaluation tasks', tasks.length > 0 && !missing,
       !p ? 'evalU prepares who evaluates whom.' : !tasks.length ? (notStarted(p) ? 'They are created on the start date.' : 'None yet.') : missing ? `${tasks.length} created · ${plural(missing, 'evaluation')} more to create` : `${tasks.length} created`),
     S('monitor', 'Run', 'Follow the responses', 'monitor', 'Response progress', closed || (tasks.length > 0 && answered === tasks.length),
@@ -70,6 +81,8 @@ export function cycleSteps(db, p) {
     S('print', 'Follow up', 'Print the reports', 'reports', 'View & print results', null, 'Comprehensive, performance evaluation and verbatim sheets.'),
     S('plans', 'Follow up', 'Development plans', 'reports', 'View & print results', released ? !noPlan : false,
       !released ? 'For everyone rated Fair or Poor.' : noPlan ? `${plural(noPlan, 'person', 'people')} rated Fair or Poor without a plan` : low.length ? 'Everyone rated Fair or Poor has a plan' : 'No one is rated Fair or Poor'),
+    S('finish', 'Follow up', 'Finish the period', 'periods', 'Dates & release', !!p?.finished,
+      p?.finished ? `Finished${p.finished.by ? ` by ${p.finished.by}` : ''}. Create the next period when it is time.` : 'After the results are released. Nothing in the period changes after that.'),
   ];
 }
 /** The next step to do (null when the semester is finished). */
@@ -112,6 +125,8 @@ export function needsYou(db) {
     if (p.status === 'open' && deadlinePassed(p)) add(`${p.name}: the deadline has passed. It closes by itself on ${fmt(closesAt(p))}, unless you extend it.`, 'periods', 'Dates & release');
     if (p.status === 'closed' && p.releaseStage === 'hr') add(p.rejections?.length ? `${p.name}: returned by ${p.rejections.at(-1).name}: "${p.rejections.at(-1).reason}"` : `${p.name} is closed: review the results and send them to the VPs.`, 'periods', 'Dates & release');
     if (p.releaseStage === 'dir' && !pendingApprovals(db, p).length) add(`${p.name}: the VPs approved. Release the results to faculty.`, 'periods', 'Dates & release');
+    if (p.status === 'preparing') add(`${p.name} is being prepared: choose its tools, then open it.`, 'periods', 'Dates & release', { periodId: p.id });
+    if (canFinish(p)) add(`${p.name}: the results are released. Finish the period when the follow-up is done.`, 'periods', 'Dates & release');
   }
   const broken = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && toolProblems(i).length);
   for (const i of broken) add(`${toolName(db, i)}: ${toolProblems(i)[0]}`, 'forms', 'Evaluation tools', { toolId: i.id });

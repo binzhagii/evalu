@@ -120,8 +120,8 @@ export function buildSeed() {
   const rules = () => JSON.parse(JSON.stringify(db.rules)); // NFR8: each period keeps its own weights
   const approved = (ms) => [{ userId: 'vp', at: new Date(ms).toISOString() }];
   db.periods = [
-    { id: 'p1', name: 'AY 2024-25 Term 2 (sample)', deadline: iso(now - 420 * day), status: 'closed', releaseStage: 'faculty', thresholdChecked: true, rules: rules(), depts: null, approvals: approved(now - 400 * day) },
-    { id: 'p2', name: 'AY 2025-26 Term 1 (sample)', deadline: iso(now - 240 * day), status: 'closed', releaseStage: 'faculty', thresholdChecked: true, rules: rules(), depts: null, approvals: approved(now - 220 * day) },
+    { id: 'p1', name: 'AY 2024-25 Term 2 (sample)', deadline: iso(now - 420 * day), status: 'closed', releaseStage: 'faculty', thresholdChecked: true, rules: rules(), depts: null, approvals: approved(now - 400 * day), finished: { at: new Date(now - 390 * day).toISOString(), by: 'HR' } },
+    { id: 'p2', name: 'AY 2025-26 Term 1 (sample)', deadline: iso(now - 240 * day), status: 'closed', releaseStage: 'faculty', thresholdChecked: true, rules: rules(), depts: null, approvals: approved(now - 220 * day), finished: { at: new Date(now - 210 * day).toISOString(), by: 'HR' } },
     { id: 'p3', name: 'AY 2025-26 Term 2 (sample)', deadline: iso(now - 90 * day), status: 'closed', releaseStage: 'dir', thresholdChecked: true, rules: rules(), depts: null, approvals: [] },
     { id: 'p4', name: 'AY 2026-27 Term 1 (current, sample)', deadline: iso(now + 5 * day), status: 'open', releaseStage: 'hr', thresholdChecked: false, rules: rules(), depts: null, approvals: [], openedAt: new Date(now - 16 * day).toISOString() },
   ];

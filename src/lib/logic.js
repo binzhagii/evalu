@@ -112,6 +112,9 @@ export function startingWords(ins, max) {
 /** An indicator with its own words (e.g. "One program outreach" ... "More than three") keeps them only when they fit the tool's scale. */
 export const hasOwnWords = (ins, criterion) => criterion?.levels?.length === toolMax(ins);
 export const ratingWords = (ins, criterion) => (hasOwnWords(ins, criterion) ? criterion.levels : scaleOf(ins));
+/** What each rating means (UB's rubric, e.g. 4 = "The teacher has always displayed…"), 1 first; '' = only the rating's word. */
+export const ratingMeanings = (ins) => (Array.isArray(ins?.meanings) && ins.meanings.length === toolMax(ins) ? ins.meanings : Array(toolMax(ins)).fill(''));
+export const MEANING_MAX = 300;
 /** "1 to 4" */
 export const scaleText = (max) => `1 to ${max}`;
 export const REMIND_DAYS = 7;           // FR10: automatic reminders start this many days before the deadline
@@ -430,7 +433,8 @@ export function currentTerm(db) {
 }
 /** The semester HR prepares classes for: the open period's, else the one after the newest period. */
 export function workingTerm(db) {
-  const open = [...db.periods].reverse().find((x) => x.status === 'open' && termOf(x.name));
+  const list = [...db.periods].reverse();
+  const open = list.find((x) => x.status === 'open' && termOf(x.name)) || list.find((x) => x.status === 'preparing' && termOf(x.name));
   if (open) return termOf(open.name);
   return db.periods.some((p) => termOf(p.name)) ? nextTermOf(currentTerm(db)) : currentTerm(db);
 }
@@ -487,9 +491,10 @@ export const directors = (db) => db.users.filter((u) => active(u) && u.role === 
  * type of class, for this department, then the general one. "Type of class" (lecture, laboratory,
  * clinical...) is set per class; lecture is the standard form.
  */
-export function instrumentFor(db, tt, group, dept = null, variant = null) {
+export function instrumentFor(db, tt, group, dept = null, variant = null, keys = null) {
   // a form with no questions yet is still being built: it is not used, so the next form in line applies
-  const usable = (i) => i.group === group && i.active !== false && i.items?.length > 0;
+  // keys: the tools a period has (toolKey); a tool the period does not have is not used, so the next one in line applies
+  const usable = (i) => i.group === group && i.active !== false && i.items?.length > 0 && (!keys || keys.has(toolKey(i)));
   // FR24: students rate a chair, AP or SH who teaches on their school's student tool, unless HR made one for them
   if (group === 'ST' && LEADER_TEACHING[tt] && !db.instruments.some((i) => i.targetType === tt && usable(i))) tt = LEADER_TEACHING[tt];
   const list = db.instruments.filter((i) => i.targetType === tt && usable(i));
@@ -517,9 +522,10 @@ export function formForTask(db, task) {
   if (!tg) return null;
   const tt = task.targetType || targetType(db, tg);
   const who = personIn(db, task.periodId, tg, tt);
-  const ins = instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task));
+  const p = periodById(db, task.periodId);
+  const ins = instrumentFor(db, who.type, task.group, who.dept, taskVariant(db, task), Array.isArray(p?.tools) ? new Set(p.tools) : null);
   // a reopened period keeps the version it was answered on, even if a newer one is in use now
-  const pin = ins && periodById(db, task.periodId)?.auto?.toolPins?.[toolKey(ins)];
+  const pin = ins && p?.auto?.toolPins?.[toolKey(ins)];
   return (pin && db.instruments.find((i) => i.id === pin)) || ins;
 }
 /** The form a task was (or will be) answered on: the version stored with a submitted response. */
@@ -575,7 +581,7 @@ export function toolProblems(ins) {
   const parts = toolParts(ins);
   const weighted = parts.some((p) => Number(p.weight) > 0);
   for (const p of parts) {
-    if (!p.items.length) out.push(`"${p.name}" has no indicators. Add one, or remove the part.`);
+    if (!p.items.length) out.push(`"${p.name}" has no indicators. Add one, or remove the criterion.`);
     if (weighted && !(Number(p.weight) > 0)) out.push(`"${p.name}" has no weight.`);
   }
   const total = parts.reduce((a, p) => a + (Number(p.weight) || 0), 0);
@@ -668,7 +674,7 @@ export function formulaFor(db, periodId, tt, dept) {
   const snap = p?.formulas || {};
   const fixed = (dept && snap[formulaKey(tt, dept)]) || snap[tt];
   if (fixed) return fixed;
-  if (!p) { const a = activeFormula(db, tt, dept); if (a) return formulaSnapshot(a); }
+  if (!p || p.status === 'preparing') { const a = activeFormula(db, tt, dept); if (a) return formulaSnapshot(a); } // a period being prepared follows the formulas in use until it opens
   return defaultFormula(rulesFor(db, periodId)[tt] || {}, policyFor(db, periodId));
 }
 /**
@@ -902,8 +908,72 @@ export function toolsOfPeriod(db, periodId) {
     if (t.response) add(t.response.instrumentId || formId(t), 'answered');
     else if (p.status === 'open') add(formId(t), 'waiting');
   }
-  if (!tasks.length && p.status === 'open') for (const t of expectedAssignments(db, periodId)) add(formId(t), 'waiting');
+  if (!tasks.length && ['open', 'preparing'].includes(p.status)) for (const t of expectedAssignments(db, periodId)) add(formId(t), 'waiting');
   return out;
+}
+
+/* ---------- a period is one batch: preparing → open → closed → results released → finished ---------- */
+/** Where a period is: 'preparing' | 'not-started' | 'open' | 'closed' | 'finished'. */
+export const periodStage = (p) => (p.status === 'preparing' ? 'preparing' : p.finished ? 'finished' : p.status === 'open' ? (notStarted(p) ? 'not-started' : 'open') : 'closed');
+/** [badge kind, words] of each stage. */
+export const PERIOD_STAGES = { preparing: ['info', 'preparing'], 'not-started': ['pending', 'not started'], open: ['pending', 'open'], closed: ['completed', 'closed'], finished: ['muted', 'finished'] };
+/** HR can finish a period once its results are released to faculty. */
+export const canFinish = (p) => p.status === 'closed' && p.releaseStage === 'faculty' && !p.finished;
+/** HR can change the tools of a period while it is prepared, and while it is open and nobody has answered yet. */
+export const toolsEditable = (db, p) => p.status === 'preparing' || (p.status === 'open' && !db.tasks.some((t) => t.periodId === p.id && t.response));
+/**
+ * The tools of a period (their toolKey). A period from before periods had a list of their own: the tools it used,
+ * and while it is open every tool in use.
+ */
+export function periodToolKeys(db, p) {
+  if (Array.isArray(p.tools)) return p.tools;
+  const keys = new Set();
+  for (const id of toolsOfPeriod(db, p.id).keys()) { const i = db.instruments.find((x) => x.id === id); if (i) keys.add(toolKey(i)); }
+  if (p.status !== 'closed') for (const i of db.instruments) if (toolStatus(i) === 'in-use' && i.items?.length) keys.add(toolKey(i));
+  return [...keys];
+}
+/** The version of a tool people answer now: in use, else waiting for the next period, else a draft, else the newest old one. */
+export function versionOf(db, key) {
+  const v = db.instruments.filter((i) => toolKey(i) === key).sort((a, b) => (b.version || 1) - (a.version || 1));
+  return ['in-use', 'scheduled', 'draft', 'old'].map((s) => v.find((i) => toolStatus(i) === s)).find(Boolean) || null;
+}
+const openKeysCache = new WeakMap();
+/** The tools on the list of an open period: people can answer them now. */
+export function openToolKeys(db) {
+  if (!openKeysCache.has(db)) openKeysCache.set(db, new Set(db.periods.filter((p) => p.status === 'open').flatMap((p) => periodToolKeys(db, p))));
+  return openKeysCache.get(db);
+}
+/** The status HR sees: a version in use that no open period has is "ready" (finished, nobody can answer it yet). */
+export const shownToolStatus = (db, i) => (toolStatus(i) === 'in-use' && !openToolKeys(db).has(toolKey(i)) ? 'ready' : toolStatus(i));
+/** The period a new one copies its tools from: the newest one that is not being prepared, and its tools that can still be used. */
+export function lastPeriodTools(db) {
+  const last = [...db.periods].reverse().find((p) => p.status !== 'preparing');
+  if (!last) return null;
+  const usable = new Set(db.instruments.filter((i) => ['in-use', 'scheduled'].includes(toolStatus(i))).map(toolKey));
+  return { period: last, keys: periodToolKeys(db, last).filter((k) => usable.has(k)) };
+}
+/**
+ * What is wrong with the tools of a period before (or while) it is open:
+ * notReady: tools that are only a draft · broken: tools in use that would give wrong scores ·
+ * missing: [{ targetType, group, people, count }] evaluations the formulas ask for that no tool of the period covers.
+ */
+export function periodToolCheck(db, p) {
+  const keys = periodToolKeys(db, p), notReady = [], broken = [];
+  for (const k of keys) {
+    const v = versionOf(db, k);
+    if (v && toolStatus(v) === 'draft') notReady.push(v);
+    else if (v && toolStatus(v) === 'in-use' && v.items.length && toolProblems(v).length) broken.push(v);
+  }
+  const missing = new Map(), forms = new Map();
+  if (p.status !== 'closed') for (const a of expectedAssignments(db, p.id)) {
+    const k = `${a.targetId}|${a.targetType}|${a.group}|${a.sectionId || ''}`;
+    if (!forms.has(k)) forms.set(k, !!formForTask(db, { ...a, periodId: p.id }));
+    if (forms.get(k)) continue;
+    const m = `${a.targetType}|${a.group}`;
+    const x = missing.get(m) || { targetType: a.targetType, group: a.group, people: new Set(), count: 0 };
+    x.people.add(a.targetId); x.count++; missing.set(m, x);
+  }
+  return { keys, notReady, broken, missing: [...missing.values()].map((x) => ({ ...x, people: x.people.size })) };
 }
 
 export const taskKey = (t) => t.targetType
@@ -1269,6 +1339,7 @@ export function stageAtLeast(period, stage) {
   return STAGES.indexOf(period.releaseStage) >= STAGES.indexOf(stage);
 }
 export function canSeeAll(user, period) {
+  if (period?.status === 'preparing') return false; // not opened yet: nothing to see
   if (user.role === 'HR') return true;
   if (user.role === 'DIR') return stageAtLeast(period, 'dir');
   return false;

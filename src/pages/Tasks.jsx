@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { takeScannedClass } from '../lib/scan';
 import { useApp } from '../lib/store';
-import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, hasOwnWords, toolMax, targetType, hasPlanBoxes, commentParts, packComment, groupName, notStarted } from '../lib/logic';
+import { taskStatus, userById, formForTask, periodById, itemCategory, ratingWords, hasOwnWords, toolMax, ratingMeanings, targetType, hasPlanBoxes, commentParts, packComment, groupName, notStarted } from '../lib/logic';
 import { Card, Badge, Avatar, Stat, Stats, Meter, Empty, Icon, dueText, pct } from '../ui';
 
 const MAX_COMMENT = 2000; // the server refuses longer comments
@@ -90,6 +90,23 @@ function TaskCard({ t, s, onOpen }) {
   );
 }
 
+/** The top of a form: how to rate, and what each rating means (UB's rubric) when the tool has it. Also on HR's preview. */
+export function ToolIntro({ ins, children = null }) {
+  const max = toolMax(ins), words = ratingWords(ins), meanings = ratingMeanings(ins);
+  const rows = Array.from({ length: max }, (_, k) => max - k).filter((v) => words[v - 1] || meanings[v - 1]);
+  return (
+    <div className="tool-intro">
+      <p>Rate each statement from <b>{max} (highest)</b> to <b>1 (lowest)</b>.</p>
+      {meanings.some(Boolean)
+        ? <dl className="scale-meanings">{rows.map((v) => (
+          <div key={v}><dt><b>{v}</b> {words[v - 1]}</dt><dd>{meanings[v - 1]}</dd></div>
+        ))}</dl>
+        : <div className="scale-key">{rows.map((v) => <span key={v}><b>{v}</b> {words[v - 1]}</span>)}</div>}
+      {children}
+    </div>
+  );
+}
+
 /** The questions of a form with their ratings, in the form's parts. Also used by HR to preview a tool. */
 export function QuestionList({ ins, criteria, answers, errors = [], onAnswer }) {
   const critOf = (id) => criteria.find((c) => c.id === id);
@@ -98,14 +115,14 @@ export function QuestionList({ ins, criteria, answers, errors = [], onAnswer }) 
   const parts = [];
   ins.items.forEach((it, i) => {
     const name = itemCategory(it);
-    if (parts.at(-1)?.name !== name) parts.push({ name, weight: ins.categories?.[name], items: [] });
+    if (parts.at(-1)?.name !== name) parts.push({ name, items: [] });
     parts.at(-1).items.push({ it, n: i + 1 });
   });
   const showHeads = parts.length > 1 || parts[0]?.name !== 'General';
   const max = toolMax(ins);
   return parts.map((p) => (
     <section key={p.items[0].it.criterionId} className="q-part">
-      {showHeads && <h3 className="q-head">{p.name}{p.weight != null && <span className="muted"> · {p.weight}%</span>}</h3>}
+      {showHeads && <h3 className="q-head">{p.name}</h3>}
       {p.items.map(({ it, n: i }) => {
         const words = ratingWords(ins, critOf(it.criterionId));
         const own = hasOwnWords(ins, critOf(it.criterionId));
@@ -208,8 +225,7 @@ function EvalForm({ taskId, onClose, onDone }) {
           </div>
         </div>
         <div className="meter-row"><span>{answered} of {ins.items.length} answered</span><Meter value={answered / ins.items.length} tone="brand" /></div>
-        <p className="muted">Rate each statement from <b>{toolMax(ins)} (highest)</b> to <b>1 (lowest)</b>{toolMax(ins) === 4 ? ', like on the paper form' : ''}. Your answers are private: the person you evaluate never sees your name.</p>
-        <div className="scale-key">{ratingWords(ins).map((w, i) => w && <span key={i}><b>{i + 1}</b> {w}</span>).reverse()}</div>
+        <ToolIntro ins={ins}><p className="muted small">Your answers are private: the person you evaluate never sees your name.</p></ToolIntro>
       </Card>
 
       {errors.length > 0 && <div className="note warn"><Icon name="alert" size={16} /> {errors.length} item(s) are not answered yet. They are marked in red below. Your other answers are kept.</div>}

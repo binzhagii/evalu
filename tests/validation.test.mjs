@@ -602,7 +602,7 @@ try {
     return { during: during === before ? 'same form' : 'changed', after: L.formForTask(x.db, t).id === before ? 'same form' : 'changed', drafts: x.db.instruments.filter((i) => i.status).length };
   });
   const T60 = (c) => ({ categories: c, items: [['M', 10], ['L', 5], ['R', 8]].flatMap(([k, n]) => Array.from({ length: n }, (_, i) => ({ criterionId: k + i, weight: 1, category: k }))) });
-  await tc('TC-73', 'Tool checks', '60/35/blank; 60/25/5; an empty part; no indicators; 60/35/5', [false, false, false, false, true], () =>
+  await tc('TC-73', 'Tool checks', '60/35/blank; 60/25/5; an empty criterion; no indicators; 60/35/5', [false, false, false, false, true], () =>
     [T60({ M: 60, L: 35, R: null }), T60({ M: 60, L: 25, R: 5 }), T60({ M: 50, L: 35, R: 5, X: 10 }), { categories: {}, items: [] }, T60({ M: 60, L: 35, R: 5 })].map((i) => L.toolProblems(i).length === 0));
   await tc('TC-74', 'Weights inside a tool', '10, 5 and 8 indicators at 60/35/5, averages 4, 3 and 2', 3.55, () => {
     const i = T60({ M: 60, L: 35, R: 5 }), v = { M: 4, L: 3, R: 2 };
@@ -628,7 +628,7 @@ try {
     const again = await x.run('addNewFormItem', { instrumentId: r.id, text: 'typed indicator', category: 'Research and Extension' });
     return { oldKept: x.db.criteria.find((c) => c.id === cid).text === was && x.tool().items[0].criterionId === cid, newWording: x.db.criteria.find((c) => c.id === e.criterionId).text === 'A new wording for this indicator', duplicate: again.ok ? 'accepted' : 'rejected' };
   });
-  await tc('TC-78', 'Tool checks', 'A tool in use has a part with no weight: HR creates a period', 'refused, tool named', async () => {
+  await tc('TC-78', 'Tool checks', 'A tool in use has a criterion with no weight: HR creates a period', 'refused, tool named', async () => {
     const x = lab(); x.tool().categories['Research and Extension'] = null;
     const r = await x.run('createPeriod', { name: 'N', deadline: '2099-01-01' });
     return !r.ok && /Faculty by the Students/.test(r.error) && /has no weight/.test(r.error) ? 'refused, tool named' : JSON.stringify(r);
@@ -1570,6 +1570,150 @@ try {
     upgradeData(x.db);
     return { afterReset, afterRestart, addedBack: r.ok && r.added > 0 && n === r.added, sameAsSample: n >= sample && sample > 0, restartKeeps: x.db.instruments.length === n };
   });
+  /* ---------------- Part J: a period is one batch (prepared → open → closed → released → finished) ---------------- */
+  const keyOf = (db, t) => { const f = L.formForTask(db, t); return f && L.toolKey(f); };
+  await tc('TC-176', 'Period batch', 'HR creates a period copying the last period\'s tools: before it is opened; a second one; then HR opens it', { status: 'preparing', copied: true, tasks: 0, evaluate: 'refused', second: 'refused', opened: 'open', kept: ['rules', 'policy', 'formulas'], tasksAfter: true }, async () => {
+    const x = lab(), last = L.lastPeriodTools(x.db);
+    const r = await x.run('createPeriod', { name: 'AY 2030-2031 1st Semester', deadline: '2099-01-01', prepare: true, tools: 'copy' });
+    const p = () => x.db.periods.find((k) => k.id === r.id);
+    L.syncOpenPeriods(x.db);
+    const before = { status: p().status, copied: JSON.stringify(p().tools) === JSON.stringify(last.keys) && last.keys.length > 0, tasks: x.db.tasks.filter((t) => t.periodId === r.id).length };
+    const gen = await x.run('generateTasks', { periodId: r.id });
+    const second = await x.run('createPeriod', { name: 'AY 2030-2031 2nd Semester', deadline: '2099-01-01', prepare: true, tools: 'none' });
+    const o = await x.run('openPeriod', { periodId: r.id }); L.syncOpenPeriods(x.db);
+    return { ...before, evaluate: gen.ok ? 'allowed' : 'refused', second: second.ok ? 'allowed' : 'refused', opened: o.ok ? p().status : o.error, kept: ['rules', 'policy', 'formulas'].filter((k) => p()[k]), tasksAfter: x.db.tasks.some((t) => t.periodId === r.id) };
+  });
+  await tc('TC-177', 'Period batch', 'A period that starts with no tools: opening it; then only the students\' lecture tool is added and it is opened; with no earlier period, copying', { open: 'refused', missing: true, groups: ['ST'], oneTool: true, labFallsBack: true, copyNoPeriod: 'refused' }, async () => {
+    const x = lab();
+    await x.run('closePeriod', { periodId: 'p4' });
+    for (const k of x.db.sections) k.term = '2030-1'; // the class lists of the new semester
+    x.db.sections[0].classType = 'lab';
+    const r = await x.run('createPeriod', { name: 'AY 2030-2031 1st Semester', deadline: '2099-01-01', prepare: true, tools: 'none' });
+    const empty = await x.run('openPeriod', { periodId: r.id });
+    const key = L.toolKey(x.tool());
+    await x.run('setPeriodTools', { periodId: r.id, add: key });
+    const p = x.db.periods.find((k) => k.id === r.id), missing = L.periodToolCheck(x.db, p).missing.some((m) => m.group !== 'ST');
+    await x.run('openPeriod', { periodId: r.id }); L.syncOpenPeriods(x.db);
+    const tasks = x.db.tasks.filter((t) => t.periodId === r.id);
+    const lab1 = tasks.find((t) => x.db.sections.find((s) => s.id === t.sectionId)?.classType === 'lab');
+    const y = lab(); await y.run('startFromScratch');
+    const copy = await y.run('createPeriod', { name: 'AY 2030-2031 1st Semester', deadline: '2099-01-01', prepare: true, tools: 'copy' });
+    return { open: empty.ok ? 'allowed' : 'refused', missing, groups: [...new Set(tasks.map((t) => t.group))], oneTool: tasks.length > 0 && tasks.every((t) => keyOf(x.db, t) === key), labFallsBack: !lab1 || keyOf(x.db, lab1) === key, copyNoPeriod: copy.ok ? 'allowed' : 'refused' };
+  });
+  await tc('TC-178', 'Period batch', 'While a period is prepared: HR makes a new version of a tool on its list; puts a brand-new tool on the list while it is a draft; uses another brand-new tool; then the period is opened', { newVersion: true, joined: true, autoJoined: true, oldAnswers: 'unchanged', draftRefused: true }, async () => {
+    const x = lab(), old = x.tool(), n = x.db.tasks.filter((t) => t.response?.instrumentId === old.id).length;
+    await x.run('closePeriod', { periodId: 'p4' });
+    for (const k of x.db.sections) k.term = '2030-1';
+    const r = await x.run('createPeriod', { name: 'AY 2030-2031 1st Semester', deadline: '2099-01-01', prepare: true, tools: 'copy' });
+    const v2 = await x.run('reviseForm', { instrumentId: old.id }); await x.run('useForm', { instrumentId: v2.id });
+    const made = await x.run('createForm', { targetType: 'COLLEGE_FACULTY', group: 'ST', dept: 'B', name: 'SBAA students' });
+    await x.run('addNewFormItem', { instrumentId: made.id, text: 'Explains the lessons clearly' });
+    const draftAdd = await x.run('setPeriodTools', { periodId: r.id, add: L.toolKey(x.db.instruments.find((i) => i.id === made.id)) }); // a draft may sit on the list while preparing…
+    const drafted = await x.run('openPeriod', { periodId: r.id }); // …but the period does not open with it
+    await x.run('useForm', { instrumentId: made.id });
+    const other = await x.run('createForm', { targetType: 'COLLEGE_FACULTY', group: 'ST', dept: 'C', name: 'SON students' });
+    await x.run('addNewFormItem', { instrumentId: other.id, text: 'Explains the lessons clearly' });
+    const used = await x.run('useForm', { instrumentId: other.id }); // not put on the list by hand
+    await x.run('openPeriod', { periodId: r.id }); L.syncOpenPeriods(x.db);
+    const tasks = x.db.tasks.filter((t) => t.periodId === r.id && t.group === 'ST');
+    const sbaa = tasks.filter((t) => L.personIn(x.db, r.id, L.userById(x.db, t.targetId)).dept === 'B');
+    return { newVersion: tasks.filter((t) => L.toolKey(old) === keyOf(x.db, t)).every((t) => L.formForTask(x.db, t).id === v2.id), joined: draftAdd.ok && sbaa.length > 0 && sbaa.every((t) => L.formForTask(x.db, t).id === made.id), autoJoined: used.addedTo === 'AY 2030-2031 1st Semester' && x.db.periods.find((k) => k.id === r.id).tools.includes(L.toolKey(x.db.instruments.find((i) => i.id === other.id))), oldAnswers: x.db.tasks.filter((t) => t.response?.instrumentId === old.id).length === n ? 'unchanged' : 'changed', draftRefused: !drafted.ok };
+  });
+  await tc('TC-179', 'Period batch', 'Removing a tool from an open period nobody answered in; then after one answer; then from a closed period', { removed: true, evaluationsGone: true, afterAnswer: 'refused', closed: 'refused' }, async () => {
+    const x = lab();
+    await x.run('closePeriod', { periodId: 'p4' });
+    for (const k of x.db.sections) k.term = '2030-1';
+    const r = await x.run('createPeriod', { name: 'AY 2030-2031 1st Semester', deadline: '2099-01-01', prepare: true, tools: 'copy' });
+    await x.run('openPeriod', { periodId: r.id }); L.syncOpenPeriods(x.db);
+    const dean = x.db.periods.find((k) => k.id === r.id).tools.find((k) => k.startsWith('COLLEGE_FACULTY|DEAN|'));
+    const before = x.db.tasks.filter((t) => t.periodId === r.id && t.group === 'DEAN' && t.targetType !== 'CI').length;
+    const rm = await x.run('setPeriodTools', { periodId: r.id, remove: dean });
+    const gone = before > 0 && !x.db.tasks.some((t) => t.periodId === r.id && keyOf(x.db, t) === dean);
+    const t = x.db.tasks.find((k) => k.periodId === r.id && k.group === 'ST');
+    t.response = { answers: {}, weights: {}, submittedAt: '2030-08-01', instrumentId: L.formForTask(x.db, t).id };
+    const after = await x.run('setPeriodTools', { periodId: r.id, add: dean });
+    const closed = await x.run('setPeriodTools', { periodId: 'p3', remove: L.periodToolKeys(x.db, x.db.periods.find((k) => k.id === 'p3'))[0] });
+    return { removed: rm.ok, evaluationsGone: gone, afterAnswer: after.ok ? 'allowed' : 'refused', closed: closed.ok ? 'allowed' : 'refused' };
+  });
+  await tc('TC-180', 'Period batch', 'Finish: before the results are released; after; withdrawing and reopening a finished period; a database from before (released periods); saved and read again', { early: 'refused', finished: true, withdraw: 'refused', reopen: 'refused', upgraded: ['p1', 'p2'], saved: { status: 'preparing', tools: 0, finished: true } }, async () => {
+    const x = lab();
+    const early = await x.run('finishPeriod', { periodId: 'p3' });
+    const done = await x.run('finishPeriod', { periodId: 'p2' }); // already finished in the sample
+    for (const k of x.db.periods) delete k.finished;
+    upgradeData(x.db);
+    const upgraded = x.db.periods.filter((k) => k.finished).map((k) => k.id);
+    delete x.db.periods.find((k) => k.id === 'p2').finished;
+    const fin = await x.run('finishPeriod', { periodId: 'p2' });
+    const withdraw = await x.run('withdrawRelease', { periodId: 'p2' }), reopen = await x.run('reopenPeriod', { periodId: 'p2', deadline: '2099-01-01' });
+    // through the real server and the database
+    await act(hr, 'discardPeriod', { periodId: (await call('/api/data', { cookie: hr })).data.periods?.find?.((k) => k.status === 'preparing')?.id || 'none' });
+    const np = await act(hr, 'createPeriod', { name: 'AY 2097-2098 1st Semester', deadline: '2098-01-01', startsOn: '2097-12-01', prepare: true, tools: 'none' });
+    const row = sql.prepare('SELECT status, tools FROM periods WHERE id=?').get(np.data.result?.id) || {};
+    const rel = sql.prepare("SELECT finished FROM periods WHERE id IN ('p1', 'p2')").all(); // released in the sample data
+    return { early: early.ok ? 'allowed' : 'refused', finished: !done.ok && fin.ok && !!x.db.periods.find((k) => k.id === 'p2').finished?.at, withdraw: withdraw.ok ? 'allowed' : 'refused', reopen: reopen.ok ? 'allowed' : 'refused', upgraded,
+      saved: { status: row.status, tools: row.tools ? JSON.parse(row.tools).length : null, finished: rel.length === 2 && rel.every((k) => !!JSON.parse(k.finished || 'null')?.at) } };
+  });
+
+  /* Part L: what each rating means (UB's rubric) and what HR sees as the status of a tool */
+  await tc('TC-181', 'Rating meanings', "UB's tools carry what each rating means on the paper tools; a database from before gets them once; a tool where HR cleared them stays cleared", { allUb: true, lecture4: 'The teacher has always displayed or practiced or done the identified indicator', office1: 'Below expectations or needs improvement', upgraded: true, cleared: 'kept' }, async () => {
+    const x = lab(), ub = x.db.instruments.filter((i) => i.name.includes('(UB tool)'));
+    const lec = x.tool(), office = x.tool('NTP_STAFF', 'NTPHEAD');
+    const lecture4 = L.ratingMeanings(lec)[3], office1 = L.ratingMeanings(office)[0];
+    for (const i of ub) delete i.meanings;
+    ub[1].meanings = [];
+    upgradeData(x.db);
+    const head = (i) => i.targetType === 'NTP_HEAD'; // the Director/Head of Office tool (Excel) has only the words
+    return { allUb: ub.length > 30 && ub.every((i) => i === ub[1] || head(i) || L.ratingMeanings(i).every(Boolean)), lecture4, office1,
+      upgraded: L.ratingMeanings(x.db.instruments.find((i) => i.id === ub[0].id)).every(Boolean), cleared: JSON.stringify(ub[1].meanings) === '[]' ? 'kept' : 'refilled' };
+  });
+  await tc('TC-182', 'Rating meanings', 'HR changes the meanings with the scale: refused on the version in use; saved on a draft; too long or the wrong number refused; all emptied = none; a new highest rating without meanings drops the old ones; the ratings are computed the same', { inUse: 'refused', saved: ['', '', '', 'Always'], refused: [false, false], emptied: [], newScale: ['', '', '', '', ''], sameScore: true }, async () => {
+    const x = lab(), lec = x.tool();
+    const inUse = await x.run('setFormScale', { instrumentId: lec.id, max: 4, meanings: ['a', 'b', 'c', 'd'] });
+    const id = (await x.run('reviseForm', { instrumentId: lec.id })).id, ins = () => x.db.instruments.find((i) => i.id === id);
+    await x.run('setFormScale', { instrumentId: id, max: 4, meanings: ['', '', '', '  Always '] });
+    const saved = L.ratingMeanings(ins());
+    const refused = [await x.run('setFormScale', { instrumentId: id, max: 4, meanings: ['', '', '', 'a'.repeat(301)] }), await x.run('setFormScale', { instrumentId: id, max: 4, meanings: ['a'] })].map((r) => r.ok);
+    await x.run('setFormScale', { instrumentId: id, max: 4, meanings: ['', '', '', ''] });
+    const emptied = ins().meanings;
+    await x.run('setFormScale', { instrumentId: id, max: 4, meanings: ['a', 'b', 'c', 'd'] });
+    await x.run('setFormScale', { instrumentId: id, max: 5, words: ['Poor', '', '', '', 'Excellent'] });
+    const newScale = L.ratingMeanings(ins());
+    const a = L.computeTarget(x.db, 'p2', 'fac_a1').final;
+    for (const i of x.db.instruments) delete i.meanings;
+    const b = L.computeTarget(x.db, 'p2', 'fac_a1').final;
+    return { inUse: inUse.ok ? 'allowed' : 'refused', saved, refused, emptied, newScale, sameScore: a != null && a === b };
+  });
+  await tc('TC-183', 'Rating meanings', 'Through the real server: HR saves meanings on a draft; the database keeps them; a student answering a UB tool receives its meanings', { saved: ['w', 'x', 'y', 'z'], student: true }, async () => {
+    const data = (await call('/api/data', { cookie: hr })).data;
+    const lec = data.instruments.find((i) => i.name.includes('(UB tool)') && i.targetType === 'COLLEGE_FACULTY' && i.group === 'ST' && !i.dept && !i.variant && i.active !== false && !i.status);
+    let d = data.instruments.find((i) => i.status === 'draft' && i.targetType === lec.targetType && i.group === lec.group && !i.dept && !i.variant);
+    if (!d) d = { id: (await act(hr, 'reviseForm', { instrumentId: lec.id })).data.result.id };
+    await act(hr, 'setFormScale', { instrumentId: d.id, max: 4, meanings: ['w', 'x', 'y', 'z'] });
+    const row = sql.prepare('SELECT meanings FROM instruments WHERE id=?').get(d.id) || {};
+    const sv = (await call('/api/data', { cookie: stu })).data;
+    const student = (sv.instruments || []).some((i) => i.name.includes('(UB tool)') && /^The teacher has always/.test(i.meanings?.[3] || ''));
+    await act(hr, 'discardForm', { instrumentId: d.id });
+    return { saved: JSON.parse(row.meanings || '[]'), student };
+  });
+  await tc('TC-184', 'Tool status', 'What HR sees: a finished tool no open period has is "Ready"; on the list of an open period it is "In use"; a period from before (no list) counts every tool in use', { brandNew: 'ready', inOpen: 'in-use', legacy: 'in-use', draft: 'draft' }, async () => {
+    const x = lab();
+    for (const t of x.db.tasks) if (x.db.periods.find((p) => p.id === t.periodId)?.status === 'open') delete t.response; // nobody answered yet, so the tool starts at once
+    const c = await x.run('createForm', { targetType: 'COLLEGE_FACULTY', group: 'ST', dept: 'C', name: 'Peer check' });
+    const draft = L.shownToolStatus(x.db, x.db.instruments.find((i) => i.id === c.id));
+    const it = x.db.criteria[0].id;
+    await x.run('addFormItem', { instrumentId: c.id, criterionId: it });
+    const u = await x.run('useForm', { instrumentId: c.id });
+    const ins = x.db.instruments.find((i) => i.id === c.id);
+    const open = x.db.periods.find((p) => p.status === 'open');
+    open.tools = (open.tools || L.periodToolKeys(x.db, open)).filter((k) => k !== L.toolKey(ins));
+    const brandNew = u.ok ? L.shownToolStatus(x.db, ins) : u.error;
+    x.db = structuredClone(x.db); // a new copy, as after every change
+    const o2 = x.db.periods.find((p) => p.id === open.id); o2.tools = [...o2.tools, L.toolKey(ins)];
+    const inOpen = L.shownToolStatus(x.db, x.db.instruments.find((i) => i.id === c.id));
+    x.db = structuredClone(x.db); delete x.db.periods.find((p) => p.id === open.id).tools;
+    const legacy = L.shownToolStatus(x.db, x.db.instruments.find((i) => i.id === c.id));
+    return { brandNew, inOpen, legacy, draft };
+  });
 } finally {
   server.close();
 }
@@ -1586,7 +1730,7 @@ const md = [
   '',
   'Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.',
   'Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;',
-  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
+  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
   '',
   '| ID | Requirement | Scenario | Expected | Actual | Result |',
   '|---|---|---|---|---|---|',

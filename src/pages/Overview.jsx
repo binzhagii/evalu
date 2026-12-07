@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
-import { STAGES, taskStatus, sectionStatsByRole, userById, computeAll, canSeeAll, policyFor, hasRule, periodMax, ruleMark, hasFinal, pendingApprovals, groupName, participationForecast } from '../lib/logic';
+import { STAGES, taskStatus, sectionStatsByRole, userById, computeAll, canSeeAll, policyFor, hasRule, periodMax, ruleMark, hasFinal, pendingApprovals, groupName, participationForecast, periodStage, PERIOD_STAGES } from '../lib/logic';
 import { cyclePeriod, cycleSteps, needsYou, nextStep } from '../lib/cycle';
 import { ApprovalPanel } from './Reports';
 import { Card, Tabs, useTab, Stat, Stats, Meter, Badge, Empty, PeriodPicker, Icon, useNav, fmt, pct, dueText, daysUntil, ForecastBadge } from '../ui';
@@ -38,12 +38,13 @@ function CycleSteps({ db, go }) {
   const p = db.periods.find((x) => x.id === pidSel) || cyclePeriod(db);
   const steps = useMemo(() => cycleSteps(db, p), [db, p]);
   const next = nextStep(steps);
+  const open = (s) => go(s.page, s.page === 'periods' && p ? { periodId: p.id } : {}); // a period step opens that period
   const groups = [...new Set(steps.map((s) => s.group))];
   return (
     <Card title={`What to do${p ? `: ${p.name}` : ''}`} actions={db.periods.length > 1 && <PeriodPicker periods={db.periods} value={p?.id} onChange={setPid} />}>
       {next
-        ? <div className="note"><b>Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</b> {next.detail} <button className="link next-link" onClick={() => go(next.page)}>Open {next.label} →</button></div>
-        : <div className="note ok"><b>Everything is done for {p.name}.</b> For the next semester, start again from step 1, then create its period.</div>}
+        ? <div className="note"><b>Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</b> {next.detail} <button className="link next-link" onClick={() => open(next)}>Open {next.label} →</button></div>
+        : <div className="note ok"><b>Everything is done for {p.name}.</b> For the next semester, create its period under Dates &amp; release and start again from step 1.</div>}
       {groups.map((g) => (
         <div key={g}>
           <h4 className="term-group">{g}</h4>
@@ -52,7 +53,7 @@ function CycleSteps({ db, go }) {
               <li key={s.key} className={s.done ? 'done' : s === next ? 'next' : ''} aria-current={s === next ? 'step' : undefined}>
                 <span className="term-n">{s.done ? <Icon name="check" size={14} /> : i + 1}</span>
                 <span><b>{s.title}</b><span className="muted small"> · {s.detail}</span></span>
-                <button className="ghost" onClick={() => go(s.page)}>{s.label}</button>
+                <button className="ghost" onClick={() => open(s)}>{s.label}</button>
               </li>
             ))}
           </ol>
@@ -137,7 +138,7 @@ export function HROverview() {
             {[...db.periods].reverse().map((p) => (
               <tr key={p.id}>
                 <td>{p.name}</td>
-                <td>{p.status === 'open' ? <Badge kind="info">open</Badge> : <Badge kind="muted">closed</Badge>}</td>
+                <td><Badge kind={PERIOD_STAGES[periodStage(p)][0]}>{PERIOD_STAGES[periodStage(p)][1]}</Badge></td>
                 <td><ReleaseSteps stage={p.releaseStage} /></td>
                 <td>{p.releaseStage === 'hr' ? <span className="muted">—</span> : p.releaseStage === 'faculty' ? <Badge kind="completed">approved</Badge> : pendingApprovals(db, p).length ? <Badge kind="pending">waiting for {pendingApprovals(db, p).length}</Badge> : <Badge kind="completed">ready to release</Badge>}</td>
               </tr>

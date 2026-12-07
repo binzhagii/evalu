@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS group_weights (                                -- e.g
 );
 CREATE TABLE IF NOT EXISTS periods (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, start_date TEXT, deadline TEXT NOT NULL,
-  status TEXT NOT NULL,                                                   -- open | closed
+  status TEXT NOT NULL,                                                   -- preparing | open | closed
   release_stage TEXT NOT NULL,                                            -- hr | dir | faculty
   threshold_checked INTEGER NOT NULL DEFAULT 0,
   rules TEXT,                                                             -- JSON group weights in force for this period (NFR8)
@@ -171,9 +171,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   addCols('instruments', { variant: 'TEXT' });    // the type of class this form is for; NULL = standard
   addCols('instruments', { status: 'TEXT' });     // draft | scheduled; NULL = in use (active 1) or old (active 0)
   addCols('evaluator_groups', { positions: 'TEXT', target_types: 'TEXT' }); // JSON: positions that belong to it automatically; categories it was made for
-  addCols('periods', { start_date: 'TEXT', rules: 'TEXT', depts: 'TEXT', approvals: 'TEXT', last_auto: 'TEXT', policy: 'TEXT', rejections: 'TEXT', formulas: 'TEXT', opened_at: 'TEXT', last_forecast: 'TEXT', people: 'TEXT', auto: 'TEXT' }); // auto: what the system did or noted by itself (close notice, evaluations HR removed…) · // people: category and department of each person when the period was closed · // policy: the version in force for the period; rejections: VP returns with reasons
+  addCols('periods', { start_date: 'TEXT', rules: 'TEXT', depts: 'TEXT', approvals: 'TEXT', last_auto: 'TEXT', policy: 'TEXT', rejections: 'TEXT', formulas: 'TEXT', opened_at: 'TEXT', last_forecast: 'TEXT', people: 'TEXT', auto: 'TEXT', tools: 'TEXT', finished: 'TEXT' }); // tools: JSON list of the period's tools (toolKey), NULL = every tool in use (periods from before) · finished: JSON { at, by } // auto: what the system did or noted by itself (close notice, evaluations HR removed…) · // people: category and department of each person when the period was closed · // policy: the version in force for the period; rejections: VP returns with reasons
   addCols('responses', { instrument_id: 'TEXT' });
   addCols('instruments', { scale: 'TEXT' });       // JSON {max, words}: the tool's ratings 1..max and their words; NULL = 1-4 with UB's words
+  addCols('instruments', { meanings: 'TEXT' });    // JSON: what each rating means, 1 first (UB's rubric); NULL = only the words
   addCols('responses', { scale_max: 'INTEGER' });  // the highest rating of the tool when it was answered; NULL = 4
   addCols('past_results', { scale_max: 'INTEGER' }); // the final scale of an imported record; NULL = 4
   // Answers were limited to 1-5. Tools can now go up to 10: rebuild that table once, keeping every answer (counted before and after).
@@ -222,10 +223,10 @@ const TABLES = [
   { name: 'sections', key: ['id'], rows: (db) => db.sections.map((s) => ({ id: s.id, code: s.code, subject: s.subject, faculty_id: s.facultyId, dept: s.dept, class_type: s.classType || null, term: s.term || null, exempt: s.exempt == null ? null : Number(s.exempt), evaluated: s.evaluated == null ? null : Number(s.evaluated), replaced: s.replaced ? JSON.stringify(s.replaced) : null })) },
   { name: 'section_students', key: ['section_id', 'student_id'], rows: (db) => db.sections.flatMap((s) => s.studentIds.map((st) => ({ section_id: s.id, student_id: st }))) },
   { name: 'criteria', key: ['id'], rows: (db) => db.criteria.map((c) => ({ id: c.id, text: c.text, levels: c.levels?.length ? JSON.stringify(c.levels) : null })) },
-  { name: 'instruments', key: ['id'], rows: (db) => db.instruments.map((i) => ({ id: i.id, name: i.name, target_type: i.targetType, evaluator_group: i.group, dept: i.dept ?? null, version: i.version ?? 1, active: i.active === false ? 0 : 1, categories: i.categories && Object.keys(i.categories).length ? JSON.stringify(i.categories) : null, variant: i.variant || null, status: i.status || null, scale: i.scale ? JSON.stringify(i.scale) : null })) },
+  { name: 'instruments', key: ['id'], rows: (db) => db.instruments.map((i) => ({ id: i.id, name: i.name, target_type: i.targetType, evaluator_group: i.group, dept: i.dept ?? null, version: i.version ?? 1, active: i.active === false ? 0 : 1, categories: i.categories && Object.keys(i.categories).length ? JSON.stringify(i.categories) : null, variant: i.variant || null, status: i.status || null, scale: i.scale ? JSON.stringify(i.scale) : null, meanings: Array.isArray(i.meanings) ? JSON.stringify(i.meanings) : null })) },
   { name: 'instrument_items', key: ['instrument_id', 'criterion_id'], rows: (db) => db.instruments.flatMap((i) => i.items.map((it) => ({ instrument_id: i.id, criterion_id: it.criterionId, weight: it.weight, category: it.category || null }))) },
   { name: 'group_weights', key: ['target_type', 'evaluator_group'], rows: (db) => Object.entries(db.rules).flatMap(([tt, r]) => Object.entries(r).map(([g, w]) => ({ target_type: tt, evaluator_group: g, weight: w }))) },
-  { name: 'periods', key: ['id'], rows: (db) => db.periods.map((p) => ({ id: p.id, name: p.name, start_date: p.startDate ?? null, deadline: p.deadline, status: p.status, release_stage: p.releaseStage, threshold_checked: p.thresholdChecked ? 1 : 0, rules: p.rules ? JSON.stringify(p.rules) : null, depts: p.depts?.length ? JSON.stringify(p.depts) : null, approvals: p.approvals?.length ? JSON.stringify(p.approvals) : null, last_auto: p.lastAuto ?? null, policy: p.policy ? JSON.stringify(p.policy) : null, rejections: p.rejections?.length ? JSON.stringify(p.rejections) : null, formulas: p.formulas && Object.keys(p.formulas).length ? JSON.stringify(p.formulas) : null, opened_at: p.openedAt ?? null, last_forecast: p.lastForecast ?? null, people: p.people ? JSON.stringify(p.people) : null, auto: p.auto && Object.keys(p.auto).length ? JSON.stringify(p.auto) : null })) },
+  { name: 'periods', key: ['id'], rows: (db) => db.periods.map((p) => ({ id: p.id, name: p.name, start_date: p.startDate ?? null, deadline: p.deadline, status: p.status, release_stage: p.releaseStage, threshold_checked: p.thresholdChecked ? 1 : 0, rules: p.rules ? JSON.stringify(p.rules) : null, depts: p.depts?.length ? JSON.stringify(p.depts) : null, approvals: p.approvals?.length ? JSON.stringify(p.approvals) : null, last_auto: p.lastAuto ?? null, policy: p.policy ? JSON.stringify(p.policy) : null, rejections: p.rejections?.length ? JSON.stringify(p.rejections) : null, formulas: p.formulas && Object.keys(p.formulas).length ? JSON.stringify(p.formulas) : null, opened_at: p.openedAt ?? null, last_forecast: p.lastForecast ?? null, people: p.people ? JSON.stringify(p.people) : null, auto: p.auto && Object.keys(p.auto).length ? JSON.stringify(p.auto) : null, tools: Array.isArray(p.tools) ? JSON.stringify(p.tools) : null, finished: p.finished ? JSON.stringify(p.finished) : null })) },
   { name: 'formulas', key: ['id'], rows: (db) => (db.formulas || []).map((f) => ({ id: f.id, key: f.key, target_type: f.targetType, dept: f.dept ?? null, version: f.version, status: f.status, config: JSON.stringify(f.config), meta: JSON.stringify(f.meta || {}) })) },
   { name: 'tasks', key: ['id'], rows: (db) => db.tasks.map((t) => ({ id: t.id, period_id: t.periodId, evaluator_id: t.evaluatorId, target_id: t.targetId, target_type: t.targetType ?? null, evaluator_group: t.group, section_id: t.sectionId, draft: t.draft ? JSON.stringify(t.draft) : null })) },
   { name: 'results', key: ['period_id', 'target_id', 'target_type'], rows: (db) => (db.results || []).map((r) => ({ period_id: r.periodId, target_id: r.targetId, target_type: r.targetType || '', data: JSON.stringify(r.data) })) },
@@ -264,14 +265,14 @@ function readFromTables() {
   for (const r of all('SELECT * FROM instrument_items ORDER BY rowid')) (items[r.instrument_id] ||= []).push({ criterionId: r.criterion_id, weight: r.weight, ...(r.category && { category: r.category }) });
   db.instruments = all('SELECT * FROM instruments ORDER BY rowid').map((i) => ({
     id: i.id, name: i.name, targetType: i.target_type, group: i.evaluator_group, dept: i.dept, version: i.version, active: !!i.active,
-    categories: i.categories ? JSON.parse(i.categories) : {}, items: items[i.id] || [], ...(i.variant && { variant: i.variant }), ...(i.status && { status: i.status }), ...(i.scale && { scale: JSON.parse(i.scale) }),
+    categories: i.categories ? JSON.parse(i.categories) : {}, items: items[i.id] || [], ...(i.variant && { variant: i.variant }), ...(i.status && { status: i.status }), ...(i.scale && { scale: JSON.parse(i.scale) }), ...(i.meanings && { meanings: JSON.parse(i.meanings) }),
   }));
   db.rules = {};
   for (const r of all('SELECT * FROM group_weights ORDER BY rowid')) (db.rules[r.target_type] ||= {})[r.evaluator_group] = r.weight;
   db.periods = all('SELECT * FROM periods ORDER BY rowid').map((p) => ({ id: p.id, name: p.name, startDate: p.start_date, deadline: p.deadline, status: p.status, releaseStage: p.release_stage, thresholdChecked: !!p.threshold_checked,
     rules: p.rules ? JSON.parse(p.rules) : null, depts: p.depts ? JSON.parse(p.depts) : null, approvals: p.approvals ? JSON.parse(p.approvals) : [], lastAuto: p.last_auto,
     policy: p.policy ? JSON.parse(p.policy) : null, rejections: p.rejections ? JSON.parse(p.rejections) : [], formulas: p.formulas ? JSON.parse(p.formulas) : null,
-    openedAt: p.opened_at ?? null, lastForecast: p.last_forecast ?? null, ...(p.people && { people: JSON.parse(p.people) }), ...(p.auto && { auto: JSON.parse(p.auto) }),
+    openedAt: p.opened_at ?? null, lastForecast: p.last_forecast ?? null, ...(p.people && { people: JSON.parse(p.people) }), ...(p.auto && { auto: JSON.parse(p.auto) }), ...(p.tools && { tools: JSON.parse(p.tools) }), ...(p.finished && { finished: JSON.parse(p.finished) }),
   }));
   const answers = {};
   for (const a of all('SELECT * FROM answers ORDER BY rowid')) {
