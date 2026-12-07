@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import {
   STAGES, STAGE_LABEL, taskStatus, userById, periodById, sectionStats, targetsOf, deptName, groupName,
   groupsOf, isExemptSection, isTeacher, pendingApprovals, periodCovers, CLASS_TYPES, approvalRuleText, plural, policyFor, currentPolicy, activeDepts, schoolDepts, hasRule, ruleWords, ruleMark, participationForecast,
   SEMESTERS, closesAt, exemptPattern, exemptWords, saysExempt, deadlinePassed, deptsToConfirm, inTerm, isPastClass, nextTermOf, notStarted, suggestClassType, termLabel, workingTerm, localDay, periodName, samePeriod, schoolYearNow,
   sectionStatsByRole, targetTypesOf, evaluateeRoleName,
+  PERIOD_STAGES, periodStage, canFinish, lastPeriodTools, periodToolCheck, periodToolKeys, toolsEditable, toolsOfPeriod, toolKey, toolName, toolProblems, toolStatus, versionOf,
 } from '../lib/logic';
 
 /** Types of class HR can pick for a section. A Clinical Instructor (Nursing) works in the clinical area or the skills lab. */
@@ -13,7 +14,9 @@ const classTypesFor = (teacher) => (teacher?.position === 'ci'
   : Object.entries(CLASS_TYPES).filter(([k]) => k !== 'skills'));
 import { QrButton } from './ClassQr';
 import { csvCell } from '../lib/csv';
-import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge, Icon } from '../ui';
+import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNav, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge, Icon } from '../ui';
+import { StatusOf } from './Tools';
+import { raters, usedFor } from '../lib/toolWords';
 
 const scopeText = (db, p) => (p.depts?.length ? p.depts.map((d) => deptName(db, d)).join(', ') : 'All departments');
 
@@ -30,80 +33,86 @@ function nextTerm(db) {
 /* ---------------- Evaluation periods + release (FR8, FR17) ---------------- */
 export function Periods() {
   const { db, act } = useApp();
+  const args = useNavArgs();
   const [pick, setPick] = useState(() => nextTerm(db));
   const [weeks, setWeeks] = useState(21);
   const [startDate, setStartDate] = useState(isoIn(0));
   const [deadline, setDeadline] = useState(isoIn(21));
   const [depts, setDepts] = useState([]);
+  const last = lastPeriodTools(db);
+  const [toolsFrom, setToolsFrom] = useState(last ? 'copy' : 'none');
   const tabs = [['list', 'Evaluation periods'], ['new', 'New period'], ['reset', 'Reset data']];
   const [tab, setTab] = useTab(tabs, db.periods.length ? 'list' : 'new');
   const [moving, setMoving] = useState(null); // { id, date, reopen }: the period whose deadline is being changed
+  const [viewing, setViewing] = useState(args.periodId || null); // the period whose own page is open
   const [msg, setMsg] = useState('');
   const firstYear = schoolYearNow();
   const yearOk = Number.isInteger(pick.year) && pick.year >= firstYear && pick.year <= 9998;
   const name = periodName(pick.year, pick.sem);
   const exists = samePeriod(db, name, depts); // the same semester for other departments is fine
-  const bad = !yearOk || exists || startDate > deadline;
+  const preparing = db.periods.find((p) => p.status === 'preparing');
+  const bad = !yearOk || exists || startDate > deadline || !!preparing;
   const add = async () => {
     if (bad) return;
-    const r = await act('createPeriod', { name, startsOn: startDate, deadline, depts });
+    const r = await act('createPeriod', { name, startsOn: startDate, deadline, depts, prepare: true, tools: last ? toolsFrom : 'none' });
     if (r) {
-      setTab('list'); setDepts([]); setStartDate(isoIn(0)); setMsg(`${name} created.${r.started?.length ? ` The new rating formula starts with this period: ${r.started.join(', ')}.` : ''} ${r.newTools?.length ? ` New tool version(s) in use: ${r.newTools.join(', ')}.` : ''}${r.waitingTools?.length ? ` Still waiting, because another open period uses the old version: ${r.waitingTools.join(', ')}.` : ''} ${startDate > isoIn(0) ? `It opens by itself on ${longDate(startDate)}, and its evaluations are created then.` : `${r.evaluations?.added || 0} evaluation(s) were created by themselves.`}`);
+      setTab('list'); setDepts([]); setStartDate(isoIn(0));
+      setMsg(`${name} is created and being prepared. ${r.from ? `It has the ${plural(r.tools, 'tool')} of ${r.from}.` : 'It has no tools yet: add them below.'} Nobody sees it until you open it.`);
+      setViewing(r.id);
       // suggest the following semester next time
       setPick(pick.sem === 1 ? { year: pick.year, sem: 2 } : { year: pick.year + 1, sem: 1 });
     }
   };
-  const run = async (action, periodId, done) => { setMsg(''); const r = await act(action, { periodId }); if (r) setMsg(typeof done === 'function' ? done(r) : done || ''); };
+  const run = async (action, periodId, done) => { setMsg(''); const r = await act(action, { periodId }); if (r) setMsg(typeof done === 'function' ? done(r) : done || ''); return r; };
   const toggle = (d) => setDepts((x) => (x.includes(d) ? x.filter((y) => y !== d) : [...x, d]));
   const moved = moving && db.periods.find((x) => x.id === moving.id);
   if (moved) {
     const p = moved;
-    const go = async () => { if (await act(moving.reopen ? 'reopenPeriod' : 'setPeriodDeadline', { periodId: p.id, deadline: moving.date })) { setMsg(`${p.name} is open until ${longDate(moving.date)}.`); setMoving(null); } };
+    const go = async () => { if (await act(moving.reopen ? 'reopenPeriod' : 'setPeriodDeadline', { periodId: p.id, deadline: moving.date })) { setMsg(p.status === 'preparing' ? `The deadline of ${p.name} is now ${longDate(moving.date)}.` : `${p.name} is open until ${longDate(moving.date)}.`); setMoving(null); } };
     return (
-      <Screen title={`${moving.reopen ? 'Reopen' : 'Extend or change the deadline of'} ${p.name}`} backTo="All evaluation periods" onBack={() => setMoving(null)}>
+      <Screen title={`${moving.reopen ? 'Reopen' : 'Extend or change the deadline of'} ${p.name}`} backTo={viewing ? p.name : 'All evaluation periods'} onBack={() => setMoving(null)}>
         <div className="row">
           {[[3, '+3 days'], [7, '+1 week'], [14, '+2 weeks']].map(([n, l]) => <button key={n} className="ghost" onClick={() => setMoving({ ...moving, date: plusDays(moving.reopen || deadlinePassed(p) ? isoIn(0) : p.deadline, n) })}>{l}</button>)}
           <label className="inline">New deadline <input type="date" aria-label="New deadline" value={moving.date} onChange={(e) => e.target.value && setMoving({ ...moving, date: e.target.value })} /></label>
         </div>
-        <p className="muted small">{moving.reopen ? 'People who have not answered can answer again.' : 'People who still have evaluations are told when they get more time.'} It closes by itself 24 hours after the deadline.</p>
+        <p className="muted small">{moving.reopen ? 'People who have not answered can answer again.' : p.status === 'preparing' ? 'The period is not open yet.' : 'People who still have evaluations are told when they get more time.'} It closes by itself 24 hours after the deadline.</p>
         <div className="row"><button disabled={moving.reopen && moving.date < isoIn(0)} onClick={go}>{moving.reopen ? 'Reopen' : 'Save the deadline'}</button><button className="ghost" onClick={() => setMoving(null)}>Cancel</button></div>
       </Screen>
     );
   }
+  const shown = viewing && db.periods.find((x) => x.id === viewing);
+  const actions = (p) => <PeriodActions p={p} run={run} setMoving={setMoving} onDiscarded={() => { setViewing(null); setPick(nextTerm({ ...db, periods: db.periods.filter((x) => x.id !== p.id) })); }} />;
+  if (shown) return <PeriodPage p={shown} msg={msg} setMsg={setMsg} actions={actions(shown)} onBack={() => { setViewing(null); setMsg(''); }} />;
   return (
     <>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {msg && <div className="note">{msg}</div>}
       {tab === 'list' && <>
-      <div className="note"><b>Use this page for the three main dates:</b> create the semester's period, extend its deadline if people need more time, then send the results to the VPs and release them to faculty. A period opens on its start date and closes by itself 24 hours after its deadline.</div>
+      <div className="note"><b>Each period is one batch:</b> create it, choose its evaluation tools, open it, let it close after the deadline, send the results to the VPs, release them to faculty, then finish it. Click a period to see its tools.</div>
       <RuleNote policy={db.periods.some((p) => p.status === 'open') ? policyFor(db, db.periods.findLast((p) => p.status === 'open').id) : currentPolicy(db)} />
       <Card title="Evaluation periods">
         {db.periods.length === 0 ? <Empty icon="calendar" title="No evaluation period yet"><button className="link" onClick={() => setTab('new')}>Create the first one under New period</button>.</Empty> : <table>
           <thead><tr><th>Period</th><th>Covers</th><th>Starts</th><th>Deadline</th><th>Status</th><th>Release</th><th>Actions</th></tr></thead>
           <tbody>
             {newestFirst(db.periods).map((p) => {
-              const nextStage = STAGES[STAGES.indexOf(p.releaseStage) + 1];
               const waiting = p.releaseStage === 'dir' ? pendingApprovals(db, p) : [];
+              const [kind, word] = PERIOD_STAGES[periodStage(p)];
               return (
                 <tr key={p.id}>
-                  <td>{p.name}</td>
+                  <td><button className="link" onClick={() => { setMsg(''); setViewing(p.id); }}>{p.name}</button>
+                    <div className="muted small">{plural(periodToolKeys(db, p).length, 'tool')}</div></td>
                   <td className="muted">{scopeText(db, p)}</td>
                   <td>{p.startDate || '—'}</td>
                   <td>{longDate(p.deadline)}
                     {p.status === 'open' && <div className="muted small">{notStarted(p) ? `Opens by itself on ${longDate(p.startDate)}` : `Closes by itself on ${new Date(closesAt(p)).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}</div>}
-                    {p.status === 'open' && <button className="ghost" onClick={() => setMoving({ id: p.id, date: plusDays(p.deadline, 3), reopen: false })}>Extend or change</button>}</td>
-                  <td><Badge kind={p.status === 'open' ? 'pending' : 'completed'}>{p.status === 'open' && notStarted(p) ? 'not started' : p.status}</Badge>{p.status === 'closed' && p.auto?.closedBy && <div className="muted small">closed by itself</div>}</td>
-                  <td>{STAGE_LABEL[p.releaseStage]}{p.releaseStage === 'dir' && <><br /><span className="muted">{waiting.length ? `Waiting for approval (${approvalRuleText(db, p)}): ${waiting.map((u) => u.name).join(', ')}` : 'Enough VPs approved'}</span></>}
+                    {['open', 'preparing'].includes(p.status) && <button className="ghost" onClick={() => setMoving({ id: p.id, date: plusDays(p.deadline, 3), reopen: false })}>{p.status === 'preparing' ? 'Change' : 'Extend or change'}</button>}</td>
+                  <td><Badge kind={kind}>{word}</Badge>{p.status === 'closed' && p.auto?.closedBy && <div className="muted small">closed by itself</div>}</td>
+                  <td>{p.status === 'preparing' ? <span className="muted">—</span> : STAGE_LABEL[p.releaseStage]}{p.releaseStage === 'dir' && <><br /><span className="muted">{waiting.length ? `Waiting for approval (${approvalRuleText(db, p)}): ${waiting.map((u) => u.name).join(', ')}` : 'Enough VPs approved'}</span></>}
                     {p.rejections?.length > 0 && p.releaseStage === 'hr' && <><br /><Badge kind="overdue">returned by {p.rejections.at(-1).name}</Badge> <span className="muted small">"{p.rejections.at(-1).reason}"</span></>}
-                    <br /><span className="muted small">Rules: {policyFor(db, p.id).version ? `version ${policyFor(db, p.id).version}` : "UB's starting rules"}{p.status === 'open' ? (db.tasks.some((t) => t.periodId === p.id && t.response) ? ' (kept: people already answered)' : ' (changes apply until someone answers)') : ' (locked)'}</span></td>
+                    <br /><span className="muted small">Rules: {p.status === 'preparing' ? 'the current ones, fixed when it opens' : <>{policyFor(db, p.id).version ? `version ${policyFor(db, p.id).version}` : "UB's starting rules"}{p.status === 'open' ? (db.tasks.some((t) => t.periodId === p.id && t.response) ? ' (kept: people already answered)' : ' (changes apply until someone answers)') : ' (locked)'}</>}</span></td>
                   <td className="row">
-                    {p.status === 'open' && <button onClick={async () => { if (await ask(`Close ${p.name} now?`, (deadlinePassed(p) ? '' : `The deadline (${longDate(p.deadline)}) has not passed yet: people who have not answered will not be able to. `) + (hasRule(policyFor(db, p.id)) ? `Classes are left out when they do not reach the rule (${ruleWords(policyFor(db, p.id))} must answer), and everyone concerned is notified.` : 'There is no participation rule, so no class is left out for low participation.'), { ok: 'Close period' })) run('closePeriod', p.id, (r) => `${p.name} closed. ${r.flagged} class(es) were left out (not enough answers); the faculty, department heads and HR were notified.`); }}>Close period</button>}
-                    {p.status === 'open' && hasRule(policyFor(db, p.id)) && <button className="ghost" onClick={async () => (await ask('Send participation alerts?', 'Teachers and department heads of classes without enough answers are notified now.', { ok: 'Send alerts' })) && run('checkThreshold', p.id, (r) => (r.flagged ? `${r.flagged} class(es) do not have enough answers yet. The faculty, their department heads and HR were notified.` : 'Every class has enough responses so far.'))}>Send participation alerts</button>}
-                    {p.status === 'closed' && p.releaseStage === 'hr' && <button className="ghost" onClick={() => setMoving({ id: p.id, date: isoIn(3), reopen: true })}>Reopen</button>}
-                    {nextStage && p.status === 'closed' && nextStage === 'dir' && <button onClick={async () => (await ask('Send results to the VPs?', `The results of ${p.name} go to the VPs for review and approval. They will be notified.`, { ok: 'Send to VPs' })) && run('releaseNext', p.id, 'Results sent to the VPs for review and approval. They were notified.')}>Send to VPs for approval</button>}
-                    {nextStage === 'faculty' && <button disabled={waiting.length > 0} title={waiting.length ? 'Every VP must approve first' : ''} onClick={async () => (await ask('Release results to faculty?', `Every person will see their own results for ${p.name} and be notified.`, { ok: 'Release to faculty' })) && run('releaseNext', p.id, 'Results released to faculty. Each person was notified.')}>Release to faculty</button>}
-                    {p.status === 'open' && <span className="muted">release after closing</span>}
-                    {p.releaseStage !== 'hr' && <button className="ghost" onClick={async () => (await ask('Withdraw the last release step?', `The people who could see the results of ${p.name} will no longer see them.`, { ok: 'Withdraw', danger: true })) && run('withdrawRelease', p.id)}>Withdraw one step</button>}
+                    {p.status === 'preparing' && <button className="ghost" onClick={() => { setMsg(''); setViewing(p.id); }}>Tools</button>}
+                    {actions(p)}
                   </td>
                 </tr>
               );
@@ -145,9 +154,14 @@ export function Periods() {
             </span>
           ))}
         </div>
-        <p className={bad ? 'note warn' : 'muted'}>{!yearOk ? `Type a school year from ${firstYear} on.` : exists ? <><b>{exists.name}</b> already exists for {exists.depts?.length ? exists.depts.map((d) => deptName(db, d)).join(', ') : 'all departments'}. Pick another semester, school year or department.</> : startDate > deadline ? 'The start date must be on or before the deadline.' : <>This will create <b>{name}</b> for <b>{depts.length ? depts.map((d) => deptName(db, d)).join(', ') : 'all departments'}</b>, starting <b>{new Date(startDate + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</b> and open until <b>{new Date(deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</b>.</>}</p>
+        <fieldset className="choice">
+          <legend>Evaluation tools of this period</legend>
+          {last && <label className="inline"><input type="radio" name="tools-from" checked={toolsFrom === 'copy'} onChange={() => setToolsFrom('copy')} /> Copy the tools of {last.period.name} <span className="muted">({plural(last.keys.length, 'tool')}, newest versions)</span></label>}
+          <label className="inline"><input type="radio" name="tools-from" checked={!last || toolsFrom === 'none'} onChange={() => setToolsFrom('none')} /> Start with no tools <span className="muted">(add or make them next)</span></label>
+        </fieldset>
+        <p className={bad ? 'note warn' : 'muted'}>{preparing ? <><b>{preparing.name}</b> is still being prepared. Open it or discard it first.</> : !yearOk ? `Type a school year from ${firstYear} on.` : exists ? <><b>{exists.name}</b> already exists for {exists.depts?.length ? exists.depts.map((d) => deptName(db, d)).join(', ') : 'all departments'}. Pick another semester, school year or department.</> : startDate > deadline ? 'The start date must be on or before the deadline.' : <>This will create <b>{name}</b> for <b>{depts.length ? depts.map((d) => deptName(db, d)).join(', ') : 'all departments'}</b>, starting <b>{new Date(startDate + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</b> and open until <b>{new Date(deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</b>.</>}</p>
         <div className="row"><button onClick={add} disabled={!!bad}>Create {yearOk ? name : 'period'}</button></div>
-        <p className="muted">You can open and close evaluations for one department at a time by creating a period for just that department. The current evaluator weights are saved with the period.</p>
+        <p className="muted">The period is not open yet when it is created: next you choose its tools, check the scoring, rules and class lists, then click <b>Open period</b>. The rules and percentages in force then are saved with it. You can run evaluations for one department at a time by creating a period for just that department.</p>
       </Card>}
       {tab === 'reset' && <Card title="Reset or replace data">
         <div className="note warn"><b>Advanced.</b> These actions can permanently remove information.</div>
@@ -166,13 +180,109 @@ export function Periods() {
   );
 }
 
+/** The buttons of a period for the step it is at: open, close, release, finish… */
+function PeriodActions({ p, run, setMoving, onDiscarded }) {
+  const { db } = useApp();
+  const nextStage = STAGES[STAGES.indexOf(p.releaseStage) + 1];
+  const waiting = p.releaseStage === 'dir' ? pendingApprovals(db, p) : [];
+  const openIt = async () => {
+    const { keys, missing } = periodToolCheck(db, p);
+    if (!keys.length) return run('openPeriod', p.id); // the server says what to do first
+    const all = missing.map((m) => `${evaluateeRoleName(db, m.targetType)} by ${groupName(db, m.group)} (${plural(m.people, 'person', 'people')})`);
+    const gaps = all.length > 6 ? [...all.slice(0, 5), `and ${all.length - 5} more`] : all;
+    const when = notStarted(p) ? `It opens by itself on ${longDate(p.startDate)}, and its evaluations are created then.` : 'Its evaluations are created now.';
+    if (!(await ask(`Open ${p.name}?`, `${when} The rules and percentages in force now are saved with it.${gaps.length ? `\n\nNo tool in this period for: ${gaps.join('; ')}. These evaluations will not be created.` : ''}`, { ok: 'Open period' }))) return;
+    run('openPeriod', p.id, (r) => `${p.name} is open. ${r.newTools?.length ? `New tool version(s) in use: ${r.newTools.join(', ')}. ` : ''}${r.started?.length ? `The new rating formula starts with it: ${r.started.join(', ')}. ` : ''}${notStarted(p) ? `It starts on ${longDate(p.startDate)}.` : `${r.evaluations?.added || 0} evaluation(s) were created.`}`);
+  };
+  return <>
+    {p.status === 'preparing' && <button onClick={openIt}>Open period</button>}
+    {p.status === 'preparing' && <button className="ghost" onClick={async () => (await ask(`Discard ${p.name}?`, 'It was never opened, so nothing else is lost. Its list of tools is removed; the tools themselves stay under Evaluation tools.', { ok: 'Discard', danger: true })) && (await run('discardPeriod', p.id, `${p.name} was discarded.`)) && onDiscarded()}>Discard</button>}
+    {p.status === 'open' && <button onClick={async () => { if (await ask(`Close ${p.name} now?`, (deadlinePassed(p) ? '' : `The deadline (${longDate(p.deadline)}) has not passed yet: people who have not answered will not be able to. `) + (hasRule(policyFor(db, p.id)) ? `Classes are left out when they do not reach the rule (${ruleWords(policyFor(db, p.id))} must answer), and everyone concerned is notified.` : 'There is no participation rule, so no class is left out for low participation.'), { ok: 'Close period' })) run('closePeriod', p.id, (r) => `${p.name} closed. ${r.flagged} class(es) were left out (not enough answers); the faculty, department heads and HR were notified.`); }}>Close period</button>}
+    {p.status === 'open' && hasRule(policyFor(db, p.id)) && <button className="ghost" onClick={async () => (await ask('Send participation alerts?', 'Teachers and department heads of classes without enough answers are notified now.', { ok: 'Send alerts' })) && run('checkThreshold', p.id, (r) => (r.flagged ? `${r.flagged} class(es) do not have enough answers yet. The faculty, their department heads and HR were notified.` : 'Every class has enough responses so far.'))}>Send participation alerts</button>}
+    {p.status === 'closed' && p.releaseStage === 'hr' && <button className="ghost" onClick={() => setMoving({ id: p.id, date: isoIn(3), reopen: true })}>Reopen</button>}
+    {nextStage && p.status === 'closed' && nextStage === 'dir' && <button onClick={async () => (await ask('Send results to the VPs?', `The results of ${p.name} go to the VPs for review and approval. They will be notified.`, { ok: 'Send to VPs' })) && run('releaseNext', p.id, 'Results sent to the VPs for review and approval. They were notified.')}>Send to VPs for approval</button>}
+    {nextStage === 'faculty' && <button disabled={waiting.length > 0} title={waiting.length ? 'Every VP must approve first' : ''} onClick={async () => (await ask('Release results to faculty?', `Every person will see their own results for ${p.name} and be notified.`, { ok: 'Release to faculty' })) && run('releaseNext', p.id, 'Results released to faculty. Each person was notified.')}>Release to faculty</button>}
+    {canFinish(p) && <button onClick={async () => (await ask(`Finish ${p.name}?`, 'Do it when the follow-up is done. After that the period cannot be reopened and its release cannot be withdrawn. Reports can still be printed and development plans followed up.', { ok: 'Finish period' })) && run('finishPeriod', p.id, `${p.name} is finished. Create the next period when it is time.`)}>Finish period</button>}
+    {p.status === 'open' && <span className="muted">release after closing</span>}
+    {p.releaseStage !== 'hr' && !p.finished && <button className="ghost" onClick={async () => (await ask('Withdraw the last release step?', `The people who could see the results of ${p.name} will no longer see them.`, { ok: 'Withdraw', danger: true })) && run('withdrawRelease', p.id)}>Withdraw one step</button>}
+    {p.finished && <span className="muted small">Finished{p.finished.at ? ` on ${longDate(p.finished.at.slice(0, 10))}` : ''}</span>}
+  </>;
+}
+
+/** One period: where it is, its buttons, and its evaluation tools (added and removed while it is prepared). */
+function PeriodPage({ p, msg, setMsg, actions, onBack }) {
+  const { db, act } = useApp();
+  const go = useNav();
+  const check = useMemo(() => periodToolCheck(db, p), [db, p]);
+  const used = useMemo(() => toolsOfPeriod(db, p.id), [db, p.id]);
+  const editable = toolsEditable(db, p);
+  const stage = periodStage(p);
+  const [kind, word] = PERIOD_STAGES[stage];
+  const inList = new Set(check.keys);
+  // the versions people answered in this period (a closed period), or the version they answer now
+  const versions = (key) => {
+    const answered = [...used.keys()].map((id) => db.instruments.find((i) => i.id === id)).filter((i) => i && toolKey(i) === key);
+    return p.status === 'closed' && answered.length ? answered : [versionOf(db, key)].filter(Boolean);
+  };
+  const count = (key) => [...used.entries()].filter(([id]) => toolKey(db.instruments.find((i) => i.id === id) || {}) === key).reduce((a, [, n]) => ({ answered: a.answered + n.answered, waiting: a.waiting + n.waiting }), { answered: 0, waiting: 0 });
+  const rows = check.keys.map((key) => ({ key, list: versions(key), n: count(key) })).filter((r) => r.list.length)
+    .sort((a, b) => evaluateeRoleName(db, a.list[0].targetType).localeCompare(evaluateeRoleName(db, b.list[0].targetType)) || raters(db, a.list[0]).localeCompare(raters(db, b.list[0])) || usedFor(db, a.list[0]).localeCompare(usedFor(db, b.list[0])));
+  // tools of the library this period does not have yet
+  const offer = [...new Set(db.instruments.map(toolKey))].filter((k) => !inList.has(k)).map((k) => versionOf(db, k))
+    .filter((i) => i && (toolStatus(i) === 'in-use' || toolStatus(i) === 'scheduled' || (p.status === 'preparing' && toolStatus(i) === 'draft')))
+    .sort((a, b) => toolName(db, a).localeCompare(toolName(db, b)));
+  const [adding, setAdding] = useState('');
+  const change = async (args, done) => { setMsg(''); const r = await act('setPeriodTools', { periodId: p.id, ...args }); if (r) setMsg(done(r)); return r; };
+  const addTool = async (key) => { if (key && await change({ add: key }, (r) => (r.added > 1 ? `${r.added} tools were added to ${p.name}.` : `${r.name} was added to ${p.name}.`))) setAdding(''); };
+  // a tool of the library that would cover a missing pairing
+  const fits = (m) => offer.find((i) => i.targetType === m.targetType && i.group === m.group && !i.dept && !i.variant) || offer.find((i) => i.targetType === m.targetType && i.group === m.group);
+  const suggested = [...new Set(check.missing.map(fits).filter(Boolean).map(toolKey))];
+  return (
+    <Screen title={p.name} backTo="All evaluation periods" onBack={onBack}>
+      {msg && <div className="note">{msg}</div>}
+      <div className="row"><Badge kind={kind}>{word}</Badge><span className="muted">{scopeText(db, p)} · {p.startDate ? `${longDate(p.startDate)} – ` : 'until '}{longDate(p.deadline)}</span></div>
+      {stage === 'preparing' && <div className="note"><b>This period is being prepared. Nobody sees it yet.</b> Choose its evaluation tools below, check <button className="link" onClick={() => go('formulas')}>Scoring &amp; calculation</button>, <button className="link" onClick={() => go('policy')}>Evaluation rules</button> and <button className="link" onClick={() => go('classes')}>Class lists</button>, then click <b>Open period</b>.</div>}
+      <div className="row">{actions}</div>
+      <Card title={`Evaluation tools of this period (${rows.length})`} actions={<button className="ghost" onClick={() => go('forms')}>All evaluation tools</button>}>
+        {!Array.isArray(p.tools) && <p className="muted">This period was created before periods had their own list of tools{p.status === 'closed' ? ': these are the tools people answered in it.' : ', so it uses every tool in use.'}</p>}
+        {!editable && Array.isArray(p.tools) && <p className="muted">{p.status === 'open' ? 'People already answered in this period, so its tools are kept.' : 'The tools of a closed period are kept with its results.'}</p>}
+        {check.broken.map((i) => <div key={i.id} className="note warn tool-gaps"><b>{toolName(db, i)}</b> needs fixing: {toolProblems(i).join(' ')} <button className="link" onClick={() => go('forms', { toolId: i.id })}>Open it</button></div>)}
+        {check.notReady.map((i) => <div key={i.id} className="note warn tool-gaps"><b>{toolName(db, i)}</b> is still a draft. Use it under Evaluation tools, or remove it from this period. <button className="link" onClick={() => go('forms', { toolId: i.id })}>Open it</button></div>)}
+        {check.missing.length > 0 && rows.length > 0 && <div className="note warn tool-gaps"><b>No tool in this period for:</b>{editable && suggested.length > 1 && <> <button className="link" onClick={() => addTool(suggested)}>Add all {suggested.length} suggested tools</button></>}
+          <ul className="plain-list">{check.missing.map((m) => { const f = editable && fits(m); return <li key={`${m.targetType}|${m.group}`}>{evaluateeRoleName(db, m.targetType)} rated by {groupName(db, m.group)} <span className="muted">({plural(m.people, 'person', 'people')}, {plural(m.count, 'evaluation')} would not be created)</span>{f && <> <button className="link" onClick={() => addTool(toolKey(f))}>Add {toolName(db, f)}</button></>}</li>; })}</ul></div>}
+        {rows.length === 0 ? <Empty icon="form" title="No tools in this period yet">{editable ? <>{suggested.length > 0 ? <><button className="link" onClick={() => addTool(suggested)}>Add the {plural(suggested.length, 'tool')} its evaluations need</button>, or choose them from the list below.</> : 'Choose tools from the list below.'} A new tool you make and use under Evaluation tools joins the period being prepared.</> : 'Nobody answered an evaluation in it.'}</Empty> : <table>
+          <thead><tr><th>Tool</th><th>Who is rated</th><th>Rated by</th><th>For</th><th>Version</th><th>Evaluations</th>{editable && <th />}</tr></thead>
+          <tbody>{rows.map(({ key, list, n }) => (
+            <tr key={key}>
+              <td><button className="link" onClick={() => go('forms', { toolId: list[0].id })}>{toolName(db, list[0])}</button></td>
+              <td>{evaluateeRoleName(db, list[0].targetType)}</td>
+              <td>{raters(db, list[0])}</td>
+              <td className="muted">{usedFor(db, list[0])}</td>
+              <td>{list.map((i) => <div key={i.id}>v{i.version || 1} <StatusOf i={i} /></div>)}</td>
+              <td>{!n.answered && !n.waiting ? <span className="muted">none</span> : p.status === 'closed' ? `${n.answered} answered` : p.status === 'preparing' ? `about ${n.waiting}` : `${n.answered} of ${n.answered + n.waiting} answered`}</td>
+              {editable && <td><button className="ghost" onClick={async () => (await ask(`Remove ${toolName(db, list[0])} from ${p.name}?`, p.status === 'open' ? 'Its evaluations are removed from this period (nobody answered yet). The tool stays under Evaluation tools.' : 'The tool stays under Evaluation tools; you can add it back.', { ok: 'Remove', danger: p.status === 'open' })) && change({ remove: key }, (r) => `${r.name} was removed from ${p.name}.${r.removed ? ` ${plural(r.removed, 'evaluation')} removed.` : ''}`)}>Remove</button></td>}
+            </tr>))}
+          </tbody>
+        </table>}
+        {editable && <div className="row">
+          <Select value={adding} onChange={setAdding} aria-label="Add a tool to this period"><option value="">{offer.length ? 'Add a tool from Evaluation tools…' : 'Every tool is in this period'}</option>{offer.map((i) => <option key={i.id} value={toolKey(i)}>{toolName(db, i)} · {usedFor(db, i)}{toolStatus(i) === 'draft' ? ' (draft)' : toolStatus(i) === 'scheduled' ? ' (starts next period)' : ''}</option>)}</Select>
+          <button disabled={!adding} onClick={() => addTool(adding)}>Add</button>
+          <button className="ghost" onClick={() => go('forms', { tab: 'new' })}>Make a new tool</button>
+        </div>}
+        {stage === 'preparing' && <p className="muted small">"Evaluations" is how many there would be if the period opened now, from the class lists and staff of today.</p>}
+      </Card>
+    </Screen>
+  );
+}
+
 /* ---------------- Assignments / workflow (FR6, FR7, FR9, FR10) ---------------- */
 export function Assignments() {
   const { db, act } = useApp();
   const args = useNavArgs();
-  const [pidSel, setPid] = useState(args.periodId || db.periods[db.periods.length - 1]?.id);
+  const newest = (db.periods.filter((p) => p.status !== 'preparing').at(-1) || db.periods.at(-1))?.id; // a period being prepared has no evaluations yet
+  const [pidSel, setPid] = useState(args.periodId || newest);
   // the chosen period, or the newest one if none is chosen yet (or it was deleted)
-  const pid = db.periods.some((p) => p.id === pidSel) ? pidSel : db.periods[db.periods.length - 1]?.id;
+  const pid = db.periods.some((p) => p.id === pidSel) ? pidSel : newest;
   const [msg, setMsg] = useState('');
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');

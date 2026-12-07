@@ -4,10 +4,10 @@
 import {
   GROUPS, TARGET_TYPES, STAGES, ROLES, POSITIONS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, needsDept, uid, userById, periodById, targetType, targetTypesOf, evaluatorGroups, defaultEvaluatorGroups, groupName, evaluateeRoleName,
   exemptPattern, exemptWords, isExemptSection, saysExempt, instrumentFor, formForTask, effectiveWeights, generateTasks, participationAlerts, sendReminders,
-  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
+  isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, ratingMeanings, MEANING_MAX, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
   groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
-  runThresholdCheck, formUsed, computeAll, storeResults,
+  runThresholdCheck, formUsed, computeAll, storeResults, lastPeriodTools, periodToolCheck, periodToolKeys, toolsEditable, versionOf, canFinish,
 } from '../src/lib/logic.js';
 import { HttpError } from './http.js';
 import { encryptText, decryptText, hashPassword, verifyPassword } from './secrets.js';
@@ -167,6 +167,9 @@ const byLogin = (db, v) => {
   return db.users.find((u) => u.username.toLowerCase() === k || u.email?.toLowerCase() === k);
 };
 
+/** A period HR is still preparing: nothing can be answered, closed or released in it yet. */
+const notYetOpen = (p) => { if (p.status === 'preparing') fail('This period is not open yet. Open it under Dates & release first.', 409); };
+
 /** The signed-in user's own task, still open for answering. */
 function myOpenTask(db, taskId, user) {
   const t = find(db.tasks, taskId, 'Evaluation task');
@@ -188,7 +191,7 @@ function editableForm(db, id) {
   const s = toolStatus(i);
   if (s === 'old') fail('This is an old version, kept with the results that used it. Change the current version instead.', 409);
   if (s === 'scheduled') fail('This version is ready and waiting for the next evaluation period. Click "Back to draft" to change it.', 409);
-  if (s === 'in-use') fail('This tool is in use, so it can\'t be changed directly. Click "Make changes" to work on a draft copy; people keep answering the current version until you use the new one.', 409);
+  if (s === 'in-use') fail('This tool is in use, so it can\'t be changed directly. Click "Make changes" to work on a draft copy; people keep answering the current version until you replace it with the new one.', 409);
   return i;
 }
 /** The draft or scheduled version of a tool, if HR is already preparing one. */
@@ -208,13 +211,53 @@ function dropOwnQuestions(db, ids) {
 /** The question with this wording that is already in the bank (without words of its own for each rating). */
 const sameWording = (db, t) => db.criteria.find((c) => !c.levels?.length && c.text.trim().toLowerCase() === t.toLowerCase());
 const PART_MAX = 120;
-const partName = (v) => { const t = text(v, 'Part name', PART_MAX); return t.toLowerCase() === 'general' ? 'General' : t; };
-const partOf = (i, name) => toolParts(i).find((p) => p.name === name) || fail('That part is not on this tool.', 404);
+const partName = (v) => { const t = text(v, 'Criterion name', PART_MAX); return t.toLowerCase() === 'general' ? 'General' : t; };
+const partOf = (i, name) => toolParts(i).find((p) => p.name === name) || fail('That criterion is not on this tool.', 404);
 /** Use a checked version: it becomes the one people answer, and the version before it is kept as old. */
 function putToolInUse(db, i) {
   for (const x of db.instruments) if (x.id !== i.id && sameTool(x, i) && x.active !== false) x.active = false;
   i.active = true;
   delete i.status;
+}
+/**
+ * Open a period: the formulas and tools waiting for "the next period" start, the checks run, and the period takes the
+ * rules, policy and formulas in force now (NFR8). Returns what started.
+ */
+function openNow(db, p, user) {
+  const startDate = p.startDate || today();
+  const started = (db.formulas || []).filter((f) => f.status === 'scheduled' && formulaEffectiveOn(f, startDate));
+  for (const f of started) putInUse(db, f, user, 'activated (scheduled for this new period)');
+  const expired = (db.formulas || []).filter((f) => f.status === 'active' && !formulaEffectiveOn(f, startDate));
+  for (const f of expired) {
+    if (!db.formulas.some((candidate) => candidate.key === f.key && formulaEffectiveOn(candidate, startDate) && candidate.status === 'active')) {
+      fail(`No formula version for ${evaluateeRoleName(db, f.targetType)} is effective on ${startDate}. Set an effective period or schedule an approved replacement first.`, 409);
+    }
+  }
+  // tools waiting for "the next period" start now, unless people in another open period are still answering the old version
+  const newTools = [], waitingTools = [];
+  for (const i of db.instruments.filter((x) => x.status === 'scheduled')) {
+    checkTool(db, i);
+    if (toolSwitchMixes(db, i)) waitingTools.push(toolName(db, i));
+    else { putToolInUse(db, i); newTools.push(`${toolName(db, i)} v${i.version}`); }
+  }
+  // a tool with missing or wrong weights would give wrong scores without anyone noticing
+  const list = p.depts || [];
+  const mine = Array.isArray(p.tools) ? new Set(p.tools) : null;
+  const covered = (i) => (!i.dept || !list.length || list.includes(i.dept)) && (!mine || mine.has(toolKey(i)));
+  const broken = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && covered(i) && toolProblems(i).length);
+  if (broken.length) fail(`Fix ${broken.length === 1 ? 'this tool' : 'these tools'} under Evaluation tools first: ${broken.map((i) => `"${toolName(db, i)}" (${toolProblems(i).join(' ')})`).join('; ')}`, 409);
+  for (const f of started.filter((x) => !x.meta.follow)) {
+    const none = f.config.components.filter((c) => !formGroups(db, f.targetType).includes(c.group));
+    if (none.length) fail(`The new formula for ${TARGET_TYPES[f.targetType]} includes ${none.map((c) => groupName(db, c.group)).join(', ')}, but no evaluation tool is in use for ${none.length === 1 ? 'that group' : 'those groups'}. Finish it under Evaluation tools first.`, 409);
+  }
+  Object.assign(p, {
+    status: 'open', releaseStage: 'hr', thresholdChecked: false,
+    openedAt: new Date().toISOString(), // the participation forecast counts the pace from the start date, or from here
+    rules: clone(db.rules),   // NFR8: the weights in force for this period
+    policy: currentPolicy(db), // the policy version in force for this period (threshold, bands, approvals…)
+    formulas: Object.fromEntries((db.formulas || []).filter((f) => f.status === 'active' && formulaEffectiveOn(f, startDate)).map((f) => [f.key, formulaSnapshot(f)])), // the formula versions this period is computed with
+  });
+  return { started: started.map((f) => `${f.config.name} v${f.version}`), newTools, waitingTools };
 }
 const checkTool = (db, i) => {
   const bad = toolProblems(i);
@@ -886,56 +929,110 @@ export const actions = {
   },
 
   /* ---------- HR: evaluation periods & release ---------- */
+  /**
+   * A period is one batch. With prepare, it is created "being prepared": HR chooses its tools (a copy of the last
+   * period's, or none), checks the scoring, rules and class lists, then opens it (openPeriod). Without prepare it is
+   * created and opened at once with every tool in use (scripts and tests).
+   */
   createPeriod: {
     roles: HR,
-    run(db, { name, deadline, startsOn, depts }, user) {
+    run(db, { name, deadline, startsOn, depts, prepare, tools }, user) {
       const list = Array.isArray(depts) ? [...new Set(depts)].map((d) => find(db.departments, d, 'Department').id) : [];
       const startDate = date(startsOn || today());
       const endDate = date(deadline);
       if (startDate > endDate) fail('The evaluation period must start on or before its deadline.');
       const same = samePeriod(db, text(name, 'Period name', 120), list);
       if (same) fail(`${same.name} already covers ${!same.depts?.length ? 'all departments' : !list.length ? 'some departments' : same.depts.filter((d) => list.includes(d)).map((d) => deptName(db, d)).join(', ')}.`, 409);
-      const started = (db.formulas || []).filter((f) => f.status === 'scheduled' && formulaEffectiveOn(f, startDate));
-      for (const f of started) putInUse(db, f, user, 'activated (scheduled for this new period)');
-      const expired = (db.formulas || []).filter((f) => f.status === 'active' && !formulaEffectiveOn(f, startDate));
-      for (const f of expired) {
-        if (!db.formulas.some((candidate) => candidate.key === f.key && formulaEffectiveOn(candidate, startDate) && candidate.status === 'active')) {
-          fail(`No formula version for ${evaluateeRoleName(db, f.targetType)} is effective on ${startDate}. Set an effective period or schedule an approved replacement first.`, 409);
-        }
-      }
-      // tools waiting for "the next period" start now, unless people in another open period are still answering the old version
-      const newTools = [], waitingTools = [];
-      for (const i of db.instruments.filter((x) => x.status === 'scheduled')) {
-        checkTool(db, i);
-        if (toolSwitchMixes(db, i)) waitingTools.push(toolName(db, i));
-        else { putToolInUse(db, i); newTools.push(`${toolName(db, i)} v${i.version}`); }
-      }
-      // a tool with missing or wrong weights would give wrong scores without anyone noticing
-      const covered = (i) => !i.dept || !list.length || list.includes(i.dept);
-      const broken = db.instruments.filter((i) => toolStatus(i) === 'in-use' && i.items.length && covered(i) && toolProblems(i).length);
-      if (broken.length) fail(`Fix ${broken.length === 1 ? 'this tool' : 'these tools'} under Evaluation tools first: ${broken.map((i) => `"${toolName(db, i)}" (${toolProblems(i).join(' ')})`).join('; ')}`, 409);
-      for (const f of started.filter((x) => !x.meta.follow)) {
-        const none = f.config.components.filter((c) => !formGroups(db, f.targetType).includes(c.group));
-        if (none.length) fail(`The new formula for ${TARGET_TYPES[f.targetType]} includes ${none.map((c) => groupName(db, c.group)).join(', ')}, but no evaluation tool is in use for ${none.length === 1 ? 'that group' : 'those groups'}. Finish it under Evaluation tools first.`, 409);
-      }
+      if (tools != null && !['copy', 'none'].includes(tools)) fail('Choose to copy the tools of the last period, or to start with no tools.');
+      const copy = tools === 'copy' ? lastPeriodTools(db) || fail('There is no earlier period to copy the tools from. Start with no tools.', 409) : null;
       const p = {
-        id: uid('p'), name: text(name, 'Period name', 120), startDate, deadline: endDate, status: 'open', releaseStage: 'hr', thresholdChecked: false,
-        openedAt: new Date().toISOString(), // the participation forecast counts the pace from the start date, or from here
-        rules: clone(db.rules),   // NFR8: the weights in force for this period
-        policy: currentPolicy(db), // the policy version in force for this period (threshold, bands, approvals…)
-        formulas: Object.fromEntries((db.formulas || []).filter((f) => f.status === 'active' && formulaEffectiveOn(f, startDate)).map((f) => [f.key, formulaSnapshot(f)])), // the formula versions this period is computed with
+        id: uid('p'), name: text(name, 'Period name', 120), startDate, deadline: endDate, status: prepare ? 'preparing' : 'open', releaseStage: 'hr', thresholdChecked: false,
         depts: list.length ? list : null, // FR8: one department, several, or all
         approvals: [], rejections: [],
+        ...(tools != null && { tools: copy ? [...copy.keys] : [] }),
       };
+      if (prepare) {
+        const other = db.periods.find((x) => x.status === 'preparing');
+        if (other) fail(`${other.name} is still being prepared. Open it or discard it first.`, 409);
+        db.periods.push(p);
+        return { id: p.id, tools: p.tools?.length ?? 0, from: copy?.period.name || null };
+      }
+      const r = openNow(db, p, user);
       db.periods.push(p);
-      return { id: p.id, started: started.map((f) => `${f.config.name} v${f.version}`), newTools, waitingTools };
+      return { id: p.id, ...r };
+    },
+  },
+  /** Open a period HR prepared. It takes its rules, policy and formulas now; evaluations start on its start date. */
+  openPeriod: {
+    roles: HR,
+    run(db, { periodId }, user) {
+      const p = period(db, periodId);
+      if (p.status !== 'preparing') fail('This period is already open.', 409);
+      if (p.deadline < today()) fail('Its deadline has passed. Choose a new deadline first.', 409);
+      if (Array.isArray(p.tools) && !p.tools.length) fail('This period has no evaluation tools yet. Add them first.', 409);
+      const { notReady } = periodToolCheck(db, p);
+      if (notReady.length) fail(`Still a draft: ${notReady.map((i) => `"${toolName(db, i)}"`).join(', ')}. Use it under Evaluation tools, or remove it from this period.`, 409);
+      return openNow(db, p, user);
+    },
+  },
+  /** Delete a period that was never opened. */
+  discardPeriod: {
+    roles: HR,
+    run(db, { periodId }) {
+      const p = period(db, periodId);
+      if (p.status !== 'preparing') fail('Only a period that was never opened can be discarded.', 409);
+      db.periods = db.periods.filter((x) => x.id !== p.id);
+      return { name: p.name };
+    },
+  },
+  /** Add or remove one tool of a period: while it is prepared, or open with nobody having answered yet. */
+  setPeriodTools: {
+    roles: HR,
+    run(db, { periodId, add, remove }) {
+      const p = period(db, periodId);
+      if (!toolsEditable(db, p)) fail(p.status === 'open' ? 'People already answered in this period, so its tools are kept.' : 'The tools of a closed period are kept with its results.', 409);
+      const keys = [...periodToolKeys(db, p)];
+      const has = (k) => db.instruments.some((i) => toolKey(i) === k);
+      const adding = add == null ? [] : Array.isArray(add) ? add : [add]; // one tool, or several at once
+      if (adding.length > 200) fail('Too many tools at once.');
+      for (const k of adding) {
+        if (typeof k !== 'string' || !has(k)) fail('That evaluation tool does not exist.', 404);
+        const v = versionOf(db, k);
+        if (toolStatus(v) === 'old') fail(`"${toolName(db, v)}" is no longer used. Make a new version of it first.`, 409);
+        if (p.status === 'open' && toolStatus(v) === 'draft') fail(`"${toolName(db, v)}" is still a draft. Use it under Evaluation tools first.`, 409);
+        if (!keys.includes(k)) keys.push(k);
+      }
+      if (remove != null) {
+        if (!keys.includes(remove)) fail('This tool is not in the period.', 404);
+        keys.splice(keys.indexOf(remove), 1);
+      }
+      p.tools = keys;
+      // an open period: the evaluations of a removed tool are removed (nobody answered any yet); new ones follow by themselves
+      let removed = 0;
+      if (p.status === 'open') {
+        const before = db.tasks.length;
+        db.tasks = db.tasks.filter((t) => t.periodId !== p.id || t.response || formForTask(db, t));
+        removed = before - db.tasks.length;
+      }
+      return { tools: keys.length, removed, added: adding.length, name: toolName(db, versionOf(db, adding[0] || remove)) };
+    },
+  },
+  /** The last step of a period: its results are released and HR's follow-up is done. Nothing in it changes after this. */
+  finishPeriod: {
+    roles: HR,
+    run(db, { periodId }, user) {
+      const p = period(db, periodId);
+      if (p.finished) fail('This period is already finished.', 409);
+      if (!canFinish(p)) fail('Release the results to faculty first.', 409);
+      p.finished = { at: new Date().toISOString(), by: user.name };
+      return { name: p.name };
     },
   },
   setPeriodDeadline: {
     roles: HR,
     run(db, { periodId, deadline }) {
       const p = period(db, periodId), was = p.deadline;
-      if (p.status !== 'open') fail('This period is closed. Reopen it with a new deadline.', 409);
+      if (p.status !== 'open' && p.status !== 'preparing') fail('This period is closed. Reopen it with a new deadline.', 409);
       const next = date(deadline);
       if (p.startDate && next < p.startDate) fail('The deadline must be on or after the start date.');
       p.deadline = next; p.lastAuto = null;
@@ -949,6 +1046,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId }) {
       const p = period(db, periodId);
+      notYetOpen(p);
       if (p.status !== 'open') fail('This period is already closed.', 409);
       return { flagged: closeNow(db, p) }; // FR11/FR12: leaves out classes without enough answers and notifies everyone concerned
     },
@@ -957,6 +1055,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId }) {
       const p = period(db, periodId);
+      notYetOpen(p);
       if (p.status !== 'open') fail('This period is closed. The final check already ran when it was closed.', 409);
       return { flagged: participationAlerts(db, p.id) };
     },
@@ -1007,6 +1106,7 @@ export const actions = {
     run(db, { periodId }) {
       const p = period(db, periodId);
       const i = STAGES.indexOf(p.releaseStage);
+      if (p.finished) fail('This period is finished, so its release is kept.', 409);
       if (i <= 0) fail('Results are not released yet.', 409);
       p.releaseStage = STAGES[i - 1];
       if (p.releaseStage === 'hr') p.approvals = []; // results must be reviewed again
@@ -1127,6 +1227,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId }) {
       const p = period(db, periodId);
+      notYetOpen(p);
       if (p.status !== 'open') fail('Reopen the period to add tasks.', 409);
       return generateTasks(db, p.id);
     },
@@ -1135,6 +1236,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId }) {
       const p = period(db, periodId);
+      notYetOpen(p);
       if (p.status !== 'open') fail('This period is closed.', 409);
       if (notStarted(p)) fail('This period has not started yet.', 409);
       if (deadlinePassed(p)) fail('The deadline has passed, so nobody can answer any more. Extend it first.', 409);
@@ -1145,6 +1247,7 @@ export const actions = {
     roles: HR,
     run(db, { periodId, evaluatorId, targetId, targetType: requestedType }) {
       const p = period(db, periodId);
+      notYetOpen(p);
       if (p.status !== 'open') fail('This period is closed: its results are already computed. Reopen it first.', 409);
       const ev = userById(db, evaluatorId), tg = userById(db, targetId);
       if (!ev || !tg) fail('Choose an evaluator and a person to evaluate.');
@@ -1237,13 +1340,18 @@ export const actions = {
       const i = instrument(db, instrumentId);
       if (!i.status) fail('This version is not a draft.', 409);
       checkTool(db, i);
+      // a brand-new tool joins the period HR is preparing (a new version of a tool keeps its place in the periods that have it)
+      const fresh = !db.instruments.some((x) => x.id !== i.id && sameTool(x, i) && !x.status);
+      const prep = fresh && db.periods.find((p) => p.status === 'preparing' && Array.isArray(p.tools) && !p.tools.includes(toolKey(i)));
+      if (prep) prep.tools = [...prep.tools, toolKey(i)];
+      const addedTo = prep ? prep.name : null;
       if (toolSwitchMixes(db, i)) {
         if (i.status === 'scheduled') fail('People are still answering the version before it. It starts when that period is closed and you create the next one.', 409);
         i.status = 'scheduled';
-        return { id: i.id, version: i.version, scheduled: true };
+        return { id: i.id, version: i.version, scheduled: true, addedTo };
       }
       putToolInUse(db, i);
-      return { id: i.id, version: i.version, scheduled: false };
+      return { id: i.id, version: i.version, scheduled: false, addedTo };
     },
   },
   unscheduleForm: {
@@ -1273,12 +1381,13 @@ export const actions = {
     },
   },
   /**
-   * The ratings of a draft tool: 1 to max (2 to 10) and a word for each (only the lowest and the highest are needed).
-   * Answers are put on the final scale when ratings are computed, so tools with different scales can be combined.
+   * The ratings of a draft tool: 1 to max (2 to 10), a word for each (only the lowest and the highest are needed) and
+   * what each means (optional, UB's rubric). Answers are put on the final scale when ratings are computed, so tools
+   * with different scales can be combined.
    */
   setFormScale: {
     roles: HR,
-    run(db, { instrumentId, max, words }) {
+    run(db, { instrumentId, max, words, meanings }) {
       const i = editableForm(db, instrumentId);
       const m = Number(max);
       if (!Number.isInteger(m) || m < SCALE_LOWEST || m > SCALE_HIGHEST) fail(`The highest rating must be a whole number from ${SCALE_LOWEST} to ${SCALE_HIGHEST}.`);
@@ -1287,8 +1396,14 @@ export const actions = {
       const w = list.map((x, k) => (x == null || x === '' ? '' : text(x, `The word for ${k + 1}`, 60)));
       const plain = { ...i, scale: undefined };
       // 1-4 with UB's words is the starting scale: nothing to keep
+      const before = toolMax(i);
       if (m === MAX_RATING && JSON.stringify(w) === JSON.stringify(scaleOf(plain))) delete i.scale;
       else i.scale = { max: m, words: w };
+      if (Array.isArray(meanings)) {
+        if (meanings.length !== m) fail(`Give what each rating from 1 to ${m} means (or nothing).`);
+        const list = meanings.map((x, k) => (x == null || x === '' ? '' : text(x, `What ${k + 1} means`, MEANING_MAX)));
+        i.meanings = list.some(Boolean) ? list : [];
+      } else if (m !== before && ratingMeanings(i).some(Boolean)) i.meanings = []; // they described the old ratings
       return { max: m };
     },
   },
@@ -1343,7 +1458,7 @@ export const actions = {
     run(db, { instrumentId, name }) {
       const i = editableForm(db, instrumentId);
       const n = partName(name);
-      if (toolParts(i).some((p) => p.name.toLowerCase() === n.toLowerCase())) fail('This tool already has a part with that name.', 409);
+      if (toolParts(i).some((p) => p.name.toLowerCase() === n.toLowerCase())) fail('This tool already has a criterion with that name.', 409);
       (i.categories ||= {})[n] = null;
     },
   },
@@ -1353,7 +1468,7 @@ export const actions = {
       const i = editableForm(db, instrumentId);
       const p = partOf(i, from), n = partName(to);
       if (n === p.name) return;
-      if (toolParts(i).some((x) => x !== p && x.name !== p.name && x.name.toLowerCase() === n.toLowerCase())) fail('This tool already has a part with that name.', 409);
+      if (toolParts(i).some((x) => x !== p && x.name !== p.name && x.name.toLowerCase() === n.toLowerCase())) fail('This tool already has a criterion with that name.', 409);
       for (const it of p.items) { if (n === 'General') delete it.category; else it.category = n; }
       i.categories = Object.fromEntries(Object.entries(i.categories || {}).map(([k, v]) => [k === p.name ? n : k, v]));
     },
@@ -1409,10 +1524,10 @@ export const actions = {
     roles: HR,
     run(db, { instrumentId, category, weight }) {
       const i = editableForm(db, instrumentId);
-      const c = text(category, 'Category', 120);
+      const c = text(category, 'Criterion', 120);
       i.categories ||= {};
       if (weight === null || weight === '') i.categories[c] = null;
-      else i.categories[c] = number(weight, 'Category weight', 0, 100);
+      else i.categories[c] = number(weight, 'Criterion weight', 0, 100);
     },
   },
 
@@ -1793,6 +1908,11 @@ export function describeAction(name, args, db, result) {
   if (name === 'setFormScale') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${i?.version || 1} · ratings 1 to ${result?.max}`; }
   if (name === 'useForm') { const i = db.instruments.find((x) => x.id === args.instrumentId); return `tool: ${i ? toolName(db, i) : ''} v${result?.version} · ${result?.scheduled ? 'starts with the next evaluation period' : 'in use'}`; }
   if (/Formula/.test(name)) { const f = (db.formulas || []).find((x) => x.id === (args.id || result?.id)); const tag = f ? `formula: ${f.config.name} v${f.version} (${evaluateeRoleName(db, f.targetType)}${f.dept ? ', ' + f.dept : ''}) · algorithm: ${methodOf(f.config.method, f.config.methodVersion ?? 1)?.label || f.config.method} v${f.config.methodVersion ?? 1} · status: ${f.status}` : (result?.deleted ? `formula: ${result.deleted}` : 'formula'); return [tag, args.basis && `basis: ${args.basis}`, args.reason && `reason: ${args.reason}`, result?.applied != null && `applied to ${result.applied} open period(s), ${result.kept} kept the previous version`, result?.scheduled && 'starts with the next evaluation period'].filter(Boolean).join(' · '); }
+  if (name === 'createPeriod' && args.prepare) return `name: ${args.name} · being prepared · tools: ${result?.from ? `copied from ${result.from} (${result.tools})` : 'none yet'}`;
+  if (name === 'discardPeriod') return `period: ${result?.name} · discarded (never opened)`;
+  if (name === 'setPeriodTools') return `period: ${periodById(db, args.periodId)?.name} · ${args.add ? (result?.added > 1 ? `${result.added} tools added` : `tool added: ${result?.name}`) : `tool removed: ${result?.name}`} · ${result?.tools} tool(s)${result?.removed ? ` · ${result.removed} unanswered evaluation(s) removed` : ''}`;
+  if (name === 'openPeriod') return `period: ${periodById(db, args.periodId)?.name} · opened${result?.started?.length ? ` · formula(s) started: ${result.started.join(', ')}` : ''}${result?.newTools?.length ? ` · tool version(s) in use: ${result.newTools.join(', ')}` : ''}`;
+  if (name === 'finishPeriod') return `period: ${result?.name} · finished`;
   if (name === 'createPeriod' && result?.started?.length) return `name: ${args.name} · formula(s) started with this period: ${result.started.join(', ')}`;
   if (/Plan$/.test(name)) { const pl = (db.plans || []).find((x) => x.id === (args.id || result?.id)); const per = pl && periodById(db, pl.periodId); return pl ? [`development plan for ${userById(db, pl.targetId)?.name} (${per?.name})`, `status: ${pl.status}${pl.outcome ? ` (${pl.outcome})` : ''}`, name !== 'acknowledgePlan' && pl.areas.length && `areas: ${pl.areas.join(', ')}`, name !== 'acknowledgePlan' && `review by ${pl.reviewBy}`].filter(Boolean).join(' · ') : 'development plan'; }
   if (name === 'returnToHR') { const per = periodById(db, args.periodId); return `period: ${per?.name} · returned to HR · reason: ${args.reason}`; }

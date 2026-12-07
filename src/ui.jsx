@@ -273,14 +273,24 @@ export function dueText(date) {
  * An input that saves to the server when you leave the field or press Enter
  * (not on every keystroke). onSave(value) is called only if the value changed.
  */
-export function SaveInput({ value, onSave, ...p }) {
+/**
+ * A box that saves when you leave it. check(typed) → a message when what is typed can't be saved: the box turns red,
+ * says why, and nothing is saved. problem → a message about the saved value (for example a criterion without a weight).
+ * after → what goes right after the box (a unit such as %), before the message.
+ */
+export function SaveInput({ value, onSave, check, problem, after = null, className = '', ...p }) {
   const [v, setV] = useState(value ?? '');
   const [prev, setPrev] = useState(value);
   if (value !== prev) { setPrev(value); setV(value ?? ''); } // server value changed
-  const commit = () => { if (String(v) !== String(value ?? '')) onSave(v); };
+  const typed = String(v) !== String(value ?? '');
+  const msg = (check && check(v)) || (!typed && problem) || '';
+  const commit = () => { if (typed && !(check && check(v))) onSave(v); };
   return (
-    <input {...p} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setV(value ?? ''); }} />
+    <>
+      <input {...p} className={`${className}${msg ? ' invalid' : ''}`.trim()} aria-invalid={msg ? true : undefined} title={msg || p.title} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setV(value ?? ''); }} />
+      {after}{msg && <span className="field-error" role="alert">{msg}</span>}
+    </>
   );
 }
 

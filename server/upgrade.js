@@ -1,7 +1,7 @@
 // Brings a database made by an earlier version of evalU up to date, without losing data.
 // Runs once at start-up (see seed.js). Safe to run many times: it only fills in what is missing.
 import { formForTask, uid, UB_DEPARTMENTS, DEFAULT_POLICY, OLD_LOW_ITEM, fullPolicy, LEADER_RULES, DEFAULT_EVALUATOR_GROUPS, DEFAULT_EVALUATEE_ROLES, DEFAULT_ACCESS_ROLES, TARGET_TYPES, targetType, currentPolicy, termOf, workingTerm, storeResults, exemptPattern, exemptWords, saysExempt, isPastClass, userById } from '../src/lib/logic.js';
-import { installUbForms, UB_FORM_MARK } from '../src/lib/ubInstall.js';
+import { installUbForms, fillUbMeanings, UB_FORM_MARK } from '../src/lib/ubInstall.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -111,6 +111,8 @@ export function upgradeData(db) {
   // forms HR made and every submitted evaluation stay as they are.
   // UB's tools, added once; tools added in later versions (e.g. the Program Chair's CI tools) are filled in too
   if (!db.settings?.noUbTools && installUbForms(db)) changed = true; // not after HR removed them (Start from scratch)
+  // UB's tools from before the rating meanings were kept get them from the paper tools (once)
+  if (fillUbMeanings(db)) changed = true;
 
   // The low question line starts at 3.50 instead of 3.00 (once). Periods people already answered in keep the line they
   // were evaluated with; a period nobody answered yet, and new periods, use 3.50 unless HR saved a line of its own.
@@ -118,7 +120,7 @@ export function upgradeData(db) {
   if (!db.settings.lowLine350) {
     const saved = db.policies?.at(-1)?.policy, before = saved?.lowItem ?? OLD_LOW_ITEM;
     for (const p of db.periods) {
-      const answered = p.status !== 'open' || db.tasks.some((t) => t.periodId === p.id && t.response);
+      const answered = p.status === 'closed' || db.tasks.some((t) => t.periodId === p.id && t.response);
       if (answered && !p.policy) set(p, 'policy', { ...fullPolicy(saved), lowItem: before, version: db.policies?.at(-1)?.version || 0 });
       else if (!answered && p.policy && !saved && p.policy.lowItem === OLD_LOW_ITEM) set(p.policy, 'lowItem', DEFAULT_POLICY.lowItem);
     }
@@ -145,7 +147,7 @@ export function upgradeData(db) {
     }
     if (!Array.isArray(p.approvals)) set(p, 'approvals', []);
     // policy versions: a period evaluated before policies existed keeps UB's default rules
-    if (!p.policy && p.status !== 'open') set(p, 'policy', { ...DEFAULT_POLICY });
+    if (!p.policy && p.status === 'closed') set(p, 'policy', { ...DEFAULT_POLICY });
     if (!Array.isArray(p.rejections)) set(p, 'rejections', []);
   }
 
@@ -205,7 +207,7 @@ export function upgradeData(db) {
     const before = { minAnonymity: 2, ...(db.policies?.at(-1)?.policy || {}) }.minAnonymity; // the minimum in force until now
     // (a period's own rules had the minimum until now; a closed one given UB's starting rules just above gets it here)
     for (const p of db.periods) {
-      const answered = p.status !== 'open' || db.tasks.some((t) => t.periodId === p.id && t.group === 'ST' && t.response);
+      const answered = p.status === 'closed' || db.tasks.some((t) => t.periodId === p.id && t.group === 'ST' && t.response);
       if (!answered) { if (p.policy && 'minAnonymity' in p.policy) { delete p.policy.minAnonymity; changed = true; } } // nobody answered yet: word for word
       else if (!p.policy) set(p, 'policy', { ...currentPolicy(db), minAnonymity: before });
       else if (!('minAnonymity' in p.policy)) set(p.policy, 'minAnonymity', before);
@@ -221,5 +223,7 @@ export function upgradeData(db) {
       return [r.targetId, { type: Object.hasOwn(TARGET_TYPES, type) ? type : targetType(db, u), dept: dept || u?.dept || null }];
     })));
   }
+  // periods released to faculty before a period could be finished: they are done, so they count as finished
+  for (const p of db.periods.filter((x) => x.status === 'closed' && x.releaseStage === 'faculty' && !x.finished)) set(p, 'finished', { at: p.approvals?.at(-1)?.at || null, by: 'evalU (released before periods could be finished)' });
   return changed;
 }
