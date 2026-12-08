@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import { topicsOf, summarizeTopics, TOPICS } from '../lib/comments';
 import {
   computeAll, computeTarget, canSeeAll, canSeeComments, canSeeDept, deptName, groupName, userById, sectionStats,
   itemStats, formOfTask, itemCategory, hasFinal, pendingApprovals, policyFor, ruleWords, approvalRuleText, formulaWords, howInWords, stageAtLeast, targetsOf, targetsInDept, officeDepts, countedSections, personIn, commentParts, periodMax, plural, commentsByForm,
   targetType, evaluateeRoleName, sectionStatsByRole,
 } from '../lib/logic';
-import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs } from '../ui';
+import { Card, Badge, RuleNote, PeriodPicker, Select, Meter, Stat, Stats, Empty, Avatar, ItemTable, PrintButton, fmt, pct, newestFirst, usePages, useNavArgs, useTab, ask, Tabs, Loading } from '../ui';
 import { ReleaseSteps } from './Overview';
 import { UbPrints, CommentText, SummarySheet as Sheet, ratingWord as rw, twoDp, UbPacket } from './CompReport';
 import { FollowUp } from './Plans';
@@ -488,6 +489,7 @@ export default function Reports() {
   const [resultKey, setResultKey] = useState('');
   const [deptSel, setDept] = useState(db.departments[0]?.id);
   const dept = db.departments.some((d) => d.id === deptSel) ? deptSel : db.departments[0]?.id;
+  const ready = usePeriods([pid]);
   const all = useMemo(() => (pid ? computeAll(db, pid) : []), [db, pid]);
   const period = db.periods.find((p) => p.id === pid);
   const keyOfResult = (r) => `${r.targetId}|${r.type}`;
@@ -503,6 +505,7 @@ export default function Reports() {
   if (!periods.length) return <Card>{user.role === 'HR'
     ? <Empty icon="clock" title="No closed evaluation period yet">Results appear here when an evaluation period closes.</Empty>
     : <Empty icon="clock" title="No results released to you yet">Results appear here after HR closes a period and releases them.</Empty>}</Card>;
+  if (!ready) return <Loading db={db} ids={[pid]} />;
   const secRows = db.sections.flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
   const bySubject = {};
   secRows.forEach((s) => { (bySubject[s.section.subject] ||= []).push(s); });

@@ -1,7 +1,8 @@
 // Load test at university size (QA-04): builds a temporary database the size of UB, then measures what people wait for.
 // Run:  npm run test:scale            (20,000 students, each in 6 classes of 40)
 //       npm run test:scale -- 5000    (any other number of students)
-// Writes docs/load-test-report-ub.md. Uses a temporary database (never server/data); it is deleted at the end.
+//       npm run test:scale -- 20000 2 (with an earlier semester of the same size, released and finished)
+// Writes docs/load-test-report-ub.md (-<students> and -<n>sem added for other sizes). Uses a temporary database (never server/data); it is deleted at the end.
 import http from 'node:http';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -9,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const STUDENTS = Number(process.argv[2]) || 20000;
+const SEMESTERS = Math.max(1, Number(process.argv[3]) || 1);
+const RUN = `npm run test:scale${STUDENTS === 20000 && SEMESTERS === 1 ? '' : ` -- ${STUDENTS}${SEMESTERS > 1 ? ` ${SEMESTERS}` : ''}`}`;
 const PER_STUDENT = 6, CLASS_SIZE = 40, TEACHERS_PER_SCHOOL = 70, ANSWERED = 0.6;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-scale-'));
 Object.assign(process.env, { EVALU_DATA_DIR: dir, EVALU_DEMO: '1', EVALU_NO_LOG: '1', EVALU_RATE_LIMIT: '1000000' });
@@ -64,9 +67,18 @@ withTasks.tasks.forEach((task, i) => {
   if (task.group === 'ST' && (i % 100) >= ANSWERED * 100) return; // 60% of the students answered; every staff evaluation
   task.response = answer(withTasks, task);
 });
+// earlier semesters: the same classes, released and finished, 70% of the students answered
+const earlier = SEMESTERS > 1 ? withTasks.periods.filter((p) => p.status === 'closed' && p.releaseStage === 'faculty').slice(-(SEMESTERS - 1)) : [];
+for (const prev of earlier) {
+  const copies = withTasks.tasks.filter((k) => k.periodId === open.id).map((k, i) => ({ ...k, id: `${prev.id}_${i}`, periodId: prev.id, draft: null, response: null }));
+  copies.forEach((k, i) => { if (k.group !== 'ST' || i % 100 < 70) k.response = answer(withTasks, k); });
+  for (const k of copies) withTasks.tasks.push(k);
+  prev.people = { ...(prev.people || {}), ...(open.people || {}) };
+  prev.finished = { at: new Date().toISOString(), by: 'load test' };
+}
 save(withTasks);
 const data = getDb();
-const size = { accounts: data.users.length, students: data.users.filter((u) => u.role === 'ST').length, classes: data.sections.length, evaluations: data.tasks.filter((t) => t.periodId === open.id).length, answered: data.tasks.filter((t) => t.periodId === open.id && t.response).length };
+const size = { semesters: 1 + earlier.length, allEvaluations: data.tasks.length, accounts: data.users.length, students: data.users.filter((u) => u.role === 'ST').length, classes: data.sections.length, evaluations: data.tasks.filter((t) => t.periodId === open.id).length, answered: data.tasks.filter((t) => t.periodId === open.id && t.response).length };
 console.log(size);
 
 /* ---------- the daily work and HR's results, measured one part at a time on a copy ---------- */
@@ -90,8 +102,8 @@ const req = (p, { method = 'GET', cookie, body, headers = {} } = {}) => new Prom
     const chunks = []; res.on('data', (c) => chunks.push(c)); res.on('end', () => {
       const buf = Buffer.concat(chunks), ms = performance.now() - s;
       const plain = res.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(buf) : buf;
-      let json = {}; try { json = JSON.parse(plain); } catch { /* not JSON */ }
-      resolve({ status: res.statusCode, ms, sent: buf.length, size: plain.length, data: json, cookie: (res.headers['set-cookie'] || [''])[0].split(';')[0] });
+      const p0 = performance.now(); let json = {}; try { json = JSON.parse(plain); } catch { /* not JSON */ }
+      resolve({ status: res.statusCode, ms, parse: performance.now() - p0, sent: buf.length, size: plain.length, data: json, cookie: (res.headers['set-cookie'] || [''])[0].split(';')[0] });
     });
   });
   r.on('error', (e) => { console.error(`${method} ${p}: ${e.code}`); resolve({ status: 0, ms: performance.now() - s, sent: 0, size: 0, data: {}, cookie: '' }); });
@@ -110,7 +122,7 @@ const first = await req('/api/data', { cookie: hr });
 const [due, dueMs] = time(() => L.dailyWorkDue(getDb()));
 parts.splice(1, 0, [`Checking whether daily work is due (every 5 minutes, and when somebody opens evalU)${due ? '' : ': nothing due, so no copy is made'}`, dueMs]);
 const opening = [];
-let hrStamps = null;
+let hrStamps = null, hrArchive = [];
 // what HR's browser sends with a change: the stamps of the lists it has (unchanged ones do not come back)
 const have = () => (hrStamps ? { 'X-Evalu-Have': Object.entries(hrStamps).map(([k, v]) => `${k}=${v}`).join(',') } : {});
 for (const [who, u] of [['HR', 'hr'], ['VP', 'vp'], ['Dean', 'dean_a'], ['Program chair', 'chair_a'], ['Teacher', 't_a_1'], ['Student', 's_0']]) {
@@ -118,9 +130,12 @@ for (const [who, u] of [['HR', 'hr'], ['VP', 'vp'], ['Dean', 'dean_a'], ['Progra
   const runs = [];
   for (let i = 0; i < 3; i++) runs.push(await req('/api/data', { cookie: c }));
   if (runs.some((r) => r.status !== 200)) errors++;
-  opening.push({ who, size: runs[0].size, sent: runs[0].sent, ms: Math.min(...runs.map((r) => r.ms)) });
-  if (u === 'hr') hrStamps = runs.at(-1).data.stamps;
+  opening.push({ who, size: runs[0].size, sent: runs[0].sent, ms: Math.min(...runs.map((r) => r.ms)), parse: Math.min(...runs.map((r) => r.parse)) });
+  if (u === 'hr') { hrStamps = runs.at(-1).data.stamps; hrArchive = runs.at(-1).data.archive?.periods || []; }
 }
+// a results page shows a finished period: its evaluations come then (HR and the VPs open evalU without them)
+const finishedLoad = hrArchive.length ? await req(`/api/period-data?periodId=${encodeURIComponent(hrArchive.at(-1))}`, { cookie: hr }) : null;
+if (finishedLoad && finishedLoad.status !== 200) errors++;
 const change = await req('/api/actions/markNotificationsRead', { method: 'POST', cookie: hr, body: {}, headers: have() });
 hrStamps = change.data.data?.stamps || hrStamps;
 // a change that saves the database (and makes the evaluations follow): HR renames a department
@@ -154,9 +169,9 @@ server.close();
 const md = [
   '# evalU load test at university size',
   '',
-  `Run: ${new Date().toISOString()} · Node ${process.version} · ${(os.cpus()[0]?.model || 'CPU').trim()} · ${Math.round(os.totalmem() / 2 ** 30)} GB RAM · \`npm run test:scale${STUDENTS === 20000 ? '' : ` -- ${STUDENTS}`}\``,
+  `Run: ${new Date().toISOString()} · Node ${process.version} · ${(os.cpus()[0]?.model || 'CPU').trim()} · ${Math.round(os.totalmem() / 2 ** 30)} GB RAM · \`${RUN}\``,
   '',
-  `**Data:** ${size.accounts.toLocaleString('en-US')} accounts (${size.students.toLocaleString('en-US')} students, each in ${PER_STUDENT} classes of ${CLASS_SIZE}; ${TEACHERS_PER_SCHOOL} teachers, a dean and a program chair in each of the ${colleges.length} colleges), ${size.classes.toLocaleString('en-US')} classes, and ${size.evaluations.toLocaleString('en-US')} evaluations in the open period, ${size.answered.toLocaleString('en-US')} of them answered (${Math.round(ANSWERED * 100)}% of the students, every staff evaluation).`,
+  `**Data:** ${size.accounts.toLocaleString('en-US')} accounts (${size.students.toLocaleString('en-US')} students, each in ${PER_STUDENT} classes of ${CLASS_SIZE}; ${TEACHERS_PER_SCHOOL} teachers, a dean and a program chair in each of the ${colleges.length} colleges), ${size.classes.toLocaleString('en-US')} classes, and ${size.evaluations.toLocaleString('en-US')} evaluations in the open period, ${size.answered.toLocaleString('en-US')} of them answered (${Math.round(ANSWERED * 100)}% of the students, every staff evaluation).${size.semesters > 1 ? ` Plus ${size.semesters - 1} earlier semester${size.semesters > 2 ? 's' : ''} of the same size, released and finished: ${size.allEvaluations.toLocaleString('en-US')} evaluations in all.` : ''}`,
   '',
   `**Result:** ${errors} failed request(s). The first opening of the day, which also does the daily work, took **${sec(first.ms)}**. Server memory: ${MB(memory)}.`,
   '',
@@ -170,25 +185,26 @@ const md = [
   '',
   '## Opening evalU (best of 3)',
   '',
-  '| Who | Data | Sent (compressed) | Time |',
-  '|---|---|---|---|',
-  ...opening.map((r) => `| ${r.who} | ${MB(r.size)} | ${MB(r.sent)} | ${sec(r.ms)} |`),
+  '| Who | Data | Sent (compressed) | Server and network | Then reading it, as a browser does |',
+  '|---|---|---|---|---|',
+  ...opening.map((r) => `| ${r.who} | ${MB(r.size)} | ${MB(r.sent)} | ${sec(r.ms)} | ${sec(r.parse)} |`),
   '',
   '## Using it',
   '',
   '| Situation | Result |',
   '|---|---|',
+  `| HR opens a finished period on a results page (its evaluations come only then) | ${finishedLoad ? `${sec(finishedLoad.ms)}, then ${sec(finishedLoad.parse)} reading it; ${MB(finishedLoad.size)} (${MB(finishedLoad.sent)} sent)` : 'no finished period'} |`,
   `| HR marks the notifications read | ${sec(change.ms)}, and ${MB(change.size)} of data comes back |`,
   `| HR renames a department (a change that is saved and makes the evaluations follow the classes) | ${sec(rename.ms)}, and ${MB(rename.size)} of data comes back |`,
   `| One student submits | ${oneSubmit ? sec(oneSubmit.ms) : 'no evaluation left to answer'} |`,
   `| 50 students open evalU and submit at the same moment | all done in ${sec(rushAll)}; 95% opened within ${sec(p95(rush.map((r) => r.open)))} and submitted within ${sec(p95(rush.map((r) => r.submit)))}; ${rush.filter((r) => r.ok).length} submitted |`,
   `| HR opens evalU while a student submits | HR ${sec(hrOpen.ms)}; the student waits ${stSubmit ? sec(stSubmit.ms) : '-'} |`,
   '',
-  'Notes: the server and the simulated users run on the same computer. The data is generated (one semester; earlier semesters would add to HR\'s data). HR\'s results are timed on the server; HR\'s browser runs the same calculation, so a slower computer takes longer.',
+  `Notes: the server and the simulated users run on the same computer. The data is generated (${size.semesters === 1 ? 'one semester; earlier semesters add to HR\'s data' : `${size.semesters} semesters`}). HR's results are timed on the server; HR's browser runs the same calculation, so a slower computer takes longer.`,
   '',
 ].join('\n');
 fs.mkdirSync('docs', { recursive: true });
-fs.writeFileSync(`docs/load-test-report-ub${STUDENTS === 20000 ? '' : `-${STUDENTS}`}.md`, md);
+fs.writeFileSync(`docs/load-test-report-ub${STUDENTS === 20000 ? '' : `-${STUDENTS}`}${SEMESTERS > 1 ? `-${SEMESTERS}sem` : ''}.md`, md);
 console.log(md);
 try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* database file still open on Windows */ }
 process.exit(errors ? 1 : 0);

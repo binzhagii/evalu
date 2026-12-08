@@ -71,6 +71,16 @@ async function call(p, { body, cookie } = {}) {
   const res = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { ...(body && { 'Content-Type': 'application/json' }), ...(cookie && { Cookie: cookie }) }, body: body && JSON.stringify(body) });
   return { status: res.status, data: await res.json(), setCookie: res.headers.get('set-cookie') };
 }
+/** The data of a person with the finished periods loaded too, as the browser has it once a page opened them (QA-04). */
+async function whole(cookie) {
+  const d = (await call('/api/data', { cookie })).data;
+  for (const id of d.archive?.periods || []) {
+    const x = (await call(`/api/period-data?periodId=${id}`, { cookie })).data;
+    for (const t of x.tasks) d.tasks.push(t);
+    for (const a of x.assignments || []) d.assignments.push(a);
+  }
+  return d;
+}
 async function login(u, p = 'demo1234') { const r = await call('/api/auth/login', { body: { username: u, password: p } }); assert.equal(r.status, 200, `login ${u}`); return r.setCookie.split(';')[0]; }
 const act = (c, n, a = {}) => call(`/api/actions/${n}`, { body: a, cookie: c });
 
@@ -530,7 +540,7 @@ try {
       return [`dean of the department: ${r.status}`, `dean of another department: ${b.status}`, `teacher: ${t.status}`, `student: ${s.status}`, `secretary sees it: ${own}`, `other teacher sees it: ${other}`, `confirmed read: ${read}`, `closed as improved: ${closed.status === 'closed' && closed.outcome === 'improved'}`];
     });
   await tc('TC-67', 'Development follow-up', "The plan's follow-up compares the next period with a rating (AY 2025-26 Term 2) with the plan's period", 'next period found, change = after - before', async () => {
-    const d = (await call('/api/data', { cookie: hr })).data;
+    const d = await whole(hr); // the plan's page loads its periods
     const plan = d.plans.find((p) => p.id === planId);
     const pr = L.planProgress(d, plan);
     const before = L.computeTarget(d, 'p2', plan.targetId).final, after = L.computeTarget(d, 'p3', plan.targetId).final;
@@ -734,7 +744,7 @@ try {
     return out;
   });
   /* ---------------- Part J: step 2 (released results, participation rule, evaluator groups, departments) ---------------- */
-  const { viewFor } = await import('../server/view.js');
+  const { viewFor, periodData } = await import('../server/view.js');
   /** The sample data with p4 closed by HR (so it remembers its people) and released. */
   const closedLab = async () => {
     const x = lab(); await x.run('closePeriod', { periodId: 'p4' }); await x.run('releaseNext', { periodId: 'p4' }); await x.run('approveRelease', { periodId: 'p4' }, VPU); await x.run('releaseNext', { periodId: 'p4' });
@@ -1067,7 +1077,11 @@ try {
     return { before, after: await open(), dean: r.status === 200 };
   });
   /* ---------------- Part K: privacy, class lists, excluded subjects ---------------- */
-  const see = (db, id) => JSON.parse(JSON.stringify(viewFor(db, db.users.find((u) => u.id === id))));
+  const see = (db, id) => {
+    const u = db.users.find((k) => k.id === id), v = viewFor(db, u);
+    for (const pid of v.archive?.periods || []) { const x = periodData(db, u, pid); v.tasks.push(...x.tasks); v.assignments?.push(...(x.assignments || [])); } // as the pages load them
+    return JSON.parse(JSON.stringify(v));
+  };
   await tc('TC-127', 'NFR5 anonymity', "What HR's browser gets: an answer with who gave it, its real number, its time; the order of a class list; a list of which student evaluates whom; and whether the ratings and counts stay the same", { named: 0, realIds: 0, times: 0, classListOrder: false, studentsListed: 0, personnelAnswers: false, sameRatings: true, sameCounts: true }, async () => {
     const x = await closedLab(); await x.run('createPeriod', { name: 'AY 2026-2027 2nd Semester', deadline: '2099-01-01' }); L.syncOpenPeriods(x.db);
     const v = see(x.db, 'hr'), real = new Set(x.db.tasks.map((t) => t.id)), key = (t) => JSON.stringify(t.response?.answers || null);
@@ -1794,7 +1808,7 @@ try {
     p0.rejections = [...(p0.rejections || []), { userId: 'vp', name: 'Vice President', reason: vpReason, at: new Date().toISOString() }]; // as a VP returned it
     p0.laterField = 'not for everyone'; // as if a field were added to periods later
     const allowed = new Set(['id', 'name', 'startDate', 'deadline', 'status', 'releaseStage', 'thresholdChecked', 'depts', 'tools', 'people', 'policy', 'openedAt', 'participationRule', 'finished', 'auto', 'rules', 'formulas']);
-    const hrData = (await call('/api/data', { cookie: hr })).data;
+    const hrData = await whole(hr);
     const facId = sql.prepare("SELECT id FROM users WHERE username = 'fac_a1'").get().id;
     const released = hrData.periods.filter((p) => p.status === 'closed' && p.releaseStage === 'faculty').map((p) => p.id);
     const rating = (d) => released.map((pid) => L.computeTarget(d, pid, facId).final);
@@ -1927,6 +1941,59 @@ try {
       && ids(sql.prepare('SELECT id FROM notifications').all()) === ids(now.notifications);
     return { locked, keptAfterRename, fullWithoutStamps, newEvaluationsSent, afterOtherChange, sameAsDatabase };
   });
+
+  await tc('TC-192', 'Speed: two semesters at university size', 'HR\'s data with 250,000 evaluations (two semesters of 20,000 students; one function call cannot take that many items)', { opened: true, all: true }, async () => {
+    const { viewFor, periodData } = await import('../server/view.js');
+    const big = structuredClone(getDb());
+    const base = big.tasks.slice();
+    for (let i = 0; big.tasks.length < 250000; i++) { const t = base[i % base.length]; big.tasks.push({ ...t, id: `big_${i}` }); }
+    let view = null;
+    try { view = viewFor(big, big.users.find((u) => u.id === 'hr')); } catch { /* the error this test is about */ }
+    const hr = big.users.find((u) => u.id === 'hr'), later = (view?.archive?.periods || []).reduce((n, id) => n + periodData(big, hr, id).tasks.length, 0);
+    return { opened: !!view, all: view?.tasks.length + later === big.tasks.length };
+  });
+  await tc('TC-193', 'Speed: finished periods when a page opens them', 'HR opens evalU (two finished periods); a page opens each; HR changes something with and without its stamps; a third period is finished; every period finished; a VP; a student asks for a finished period; a period that does not exist', { archived: true, noneOfThem: true, othersWhole: true, summary: true, sameResults: true, keptAfterChange: true, finishedKeeps: true, checklistWhole: true, vp: true, student: true, missing: 404 }, async () => {
+    const { viewFor, periodData } = await import('../server/view.js');
+    const B = await import('../src/lib/archive.js'), { cyclePeriod } = await import('../src/lib/cycle.js');
+    const db = buildSeed(), copy = (o) => JSON.parse(JSON.stringify(o)); // what the browser receives
+    for (const id of ['p1', 'p2']) db.periods.find((p) => p.id === id).finished = { at: '2026-01-01T00:00:00Z', by: 'HR' };
+    const hrU = db.users.find((u) => u.id === 'hr'), vpU = db.users.find((u) => u.id === 'vp'), fin = ['p1', 'p2'];
+    const v = copy(viewFor(db, hrU)), out = {};
+    out.archived = JSON.stringify(v.archive?.periods) === JSON.stringify(fin);
+    out.noneOfThem = !v.tasks.some((t) => fin.includes(t.periodId)) && !v.assignments.some((t) => fin.includes(t.periodId));
+    out.othersWhole = db.periods.filter((p) => !fin.includes(p.id)).every((p) => v.tasks.filter((t) => t.periodId === p.id).length === db.tasks.filter((t) => t.periodId === p.id).length);
+    // what the pages need to know without the evaluations: computed from every evaluation of those periods
+    const old = db.tasks.filter((t) => fin.includes(t.periodId)), same = (a, b) => JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...b].sort());
+    out.summary = same(old.filter((t) => t.response?.instrumentId).map((t) => t.response.instrumentId), v.archive.instruments) && same(old.map((t) => t.group), v.archive.groups)
+      && same(old.map((t) => t.sectionId).filter(Boolean), v.archive.sections) && same(old.filter((t) => t.response && t.sectionId).map((t) => t.sectionId), v.archive.answeredSections)
+      && same(old.flatMap((t) => Object.keys(t.response?.answers || {})), v.archive.criteria)
+      && fin.every((id) => JSON.stringify([...L.toolsOfPeriod(db, id)].map(([k, n]) => [k, n.answered])) === JSON.stringify(v.archive.tools[id]) && L.toolsOfPeriod(v, id).size === L.toolsOfPeriod(db, id).size);
+    // the pages load them: the same results as with everything
+    let d = B.withArchive(null, v);
+    for (const id of fin) d = B.withPeriod(d, copy(periodData(db, hrU, id)));
+    // every number of every result (to 9 decimals: HR's copy lists students' answers in another order, so sums differ in the 15th);
+    // the browser's copy of an account has fewer fields
+    const results = (x, id) => JSON.stringify(L.computeAll(x, id).map((r) => ({ ...r, target: r.target?.id })), (k, n) => (typeof n === 'number' ? +n.toFixed(9) : n));
+    out.sameResults = d.loaded.length === 2 && db.periods.every((p) => results(d, p.id) === results(db, p.id));
+    // a change: with the stamps the evaluations are kept; without them they are sent; the loaded periods stay either way
+    const kept = B.withArchive(d, B.withKept(d, copy(viewFor(db, hrU, d.stamps)))), sent = B.withArchive(d, B.withKept(d, copy(viewFor(db, hrU))));
+    out.keptAfterChange = kept.kept.includes('tasks') && kept.tasks.length === d.tasks.length && sent.tasks.length === d.tasks.length && sent.loaded.length === 2;
+    // HR finishes another period: its evaluations are not sent again, the browser keeps the ones it has
+    const db2 = structuredClone(db); db2.periods.find((p) => p.id === 'p3').finished = { at: '2026-06-01T00:00:00Z', by: 'HR' };
+    const v2 = copy(viewFor(db2, hrU, d.stamps)), after = B.withArchive(d, B.withKept(d, v2));
+    out.finishedKeeps = !v2.kept.includes('tasks') && !v2.tasks.some((t) => t.periodId === 'p3') && after.loaded.includes('p3') && after.tasks.length === d.tasks.length && B.isLoaded(after, 'p3');
+    // the period the Overview's checklist is about comes whole, even when it is finished
+    const db3 = structuredClone(db); db3.periods = db3.periods.filter((p) => p.status === 'closed'); for (const p of db3.periods) p.finished ||= { at: '2026-06-01T00:00:00Z' };
+    out.checklistWhole = !viewFor(db3, hrU).archive.periods.includes(cyclePeriod(db3).id) && viewFor(db3, hrU).archive.periods.length === db3.periods.length - 1;
+    // a VP: the same periods, without the summary; a period's evaluations without who gave them
+    const vv = copy(viewFor(db, vpU)), vp1 = copy(periodData(db, vpU, 'p1'));
+    out.vp = JSON.stringify(vv.archive?.periods) === JSON.stringify(fin) && !('instruments' in vv.archive) && vp1.tasks.length > 0 && vp1.tasks.every((t) => t.evaluatorId === null || t.evaluatorId === 'vp') && !('assignments' in vp1);
+    // a student gets no archive, and asking for a finished period gives only their own evaluations of it
+    const st = db.users.find((u) => u.role === 'ST' && db.tasks.some((t) => t.evaluatorId === u.id && t.periodId === 'p1')), sv = copy(viewFor(db, st));
+    out.student = !sv.archive && JSON.stringify(copy(periodData(db, st, 'p1')).tasks) === JSON.stringify(sv.tasks.filter((t) => t.periodId === 'p1'));
+    out.missing = (await call('/api/period-data?periodId=nope', { cookie: hr })).status;
+    return out;
+  });
 } finally {
   server.close();
 }
@@ -1943,7 +2010,7 @@ const md = [
   '',
   'Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.',
   'Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;',
-  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part N speed at university size (look-ups give the same results; HR changes save and send only what changed); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
+  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part N speed at university size (look-ups give the same results; HR changes save and send only what changed; two semesters); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
   '',
   '| ID | Requirement | Scenario | Expected | Actual | Result |',
   '|---|---|---|---|---|---|',

@@ -117,7 +117,7 @@ function ToolList({ onOpen, filters, setFilters }) {
           <input placeholder="Search a tool (optional)" aria-label="Search a tool" value={q} onChange={(e) => set('q')(e.target.value)} />
           {(filters.period || tt || grp || q || st !== 'current') && <button className="ghost" onClick={() => setFilters({ tt: '', grp: '', st: 'current', q: '', period: '' })}>Clear filters</button>}
         </div>
-        {period && <PeriodNote period={period} used={used} tools={keys?.size} hasTasks={db.tasks.some((t) => t.periodId === period.id)} />}
+        {period && <PeriodNote period={period} used={used} tools={keys?.size} hasTasks={!!db.archive?.periods.includes(period.id) || db.tasks.some((t) => t.periodId === period.id)} />}
         {db.instruments.length === 0 ? <NoTools onNew={() => setTab('new')} /> : list.length === 0 ? <Empty icon="form" title={period && !list.length && !(keys || used).size ? 'No tool in this period' : 'No tools match'}>{period && !(keys || used).size ? (keys ? 'Add tools to it under Dates & release.' : 'Nobody answered an evaluation in it.') : 'Change the filters above.'}</Empty> : <>
           <table className="tool-list">
             <thead><tr><th>Tool</th><th>Who is rated</th><th>Rated by</th><th>Used for</th><th>Indicators</th><th>Criteria weights (%)</th>{period && <th>Evaluations in this period</th>}<th>{period ? 'Status now' : 'Status'}</th><th><span className="sr-only">Open</span></th></tr></thead>
@@ -193,7 +193,7 @@ function QuestionBank() {
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
   const s = q.trim().toLowerCase();
-  const answered = new Set(db.tasks.filter((t) => t.response).flatMap((t) => Object.keys(t.response.answers)));
+  const answered = new Set([...db.tasks.filter((t) => t.response).flatMap((t) => Object.keys(t.response.answers)), ...(db.archive?.criteria || [])]);
   const live = new Set(db.instruments.filter((i) => ['in-use', 'scheduled'].includes(toolStatus(i))).flatMap((i) => i.items.map((it) => it.criterionId)));
   const onAny = new Set(db.instruments.flatMap((i) => i.items.map((it) => it.criterionId)));
   const { rows, bar } = usePages(newestFirst(db.criteria).filter((c) => !s || c.text.toLowerCase().includes(s)), s);

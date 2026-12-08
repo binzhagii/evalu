@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { haveHeader, withKept, withArchive, withPeriod } from './archive.js';
 
 // All data now lives on the server (server/api.js). This file:
 //  - signs in/out (session is an HttpOnly cookie the browser sends automatically)
@@ -34,11 +35,6 @@ const DONE = {
 
 const ENDED = 'Your session has ended. Please sign in again.';
 
-/* QA-04: HR's evaluations are the biggest part of the data. With a change, the browser sends the stamps of the lists
-   it has; the server leaves out the ones that did not change (`kept`), and they are taken from the data already here. */
-const haveHeader = (d) => (d?.stamps ? { 'X-Evalu-Have': Object.entries(d.stamps).map(([k, v]) => `${k}=${v}`).join(',') } : {});
-const withKept = (d, next) => (next?.kept?.length && d ? { ...next, ...Object.fromEntries(next.kept.map((k) => [k, d[k]])) } : next);
-
 async function api(path, body, extra = {}) {
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
@@ -61,7 +57,11 @@ export function AppProvider({ children }) {
   const dbRef = useRef(null); // the data now, for the stamps sent with a change
   useEffect(() => { dbRef.current = db; }, [db]);
 
+  const session = useRef(0); // a period that arrives after a sign-out is not put in the next person's data
+  const loading = useRef(new Set()); // the finished periods being loaded now
   const signedOut = useCallback((msg = '', ok = '') => {
+    session.current++;
+    loading.current = new Set();
     setUser(null); setDb(null); setError(msg); setNotice(ok);
     // the page of the person who signed out is not kept in the address for the next one
     try { if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* the address just stays */ }
@@ -69,7 +69,7 @@ export function AppProvider({ children }) {
 
   const loadData = useCallback(async () => {
     const r = await api('/api/data');
-    if (r.ok) setDb(r.data);
+    if (r.ok) setDb((d) => withArchive(d, r.data));
     else if (r.status === 401) signedOut(r.data.error || ENDED);
     else setError(r.data.error || 'Could not load data.');
   }, [signedOut]);
@@ -131,7 +131,7 @@ export function AppProvider({ children }) {
       if (r.status === 401) { signedOut(r.data.error || ENDED); return { ok: false, error: '' }; }
       if (!r.ok) return { ok: false, error: r.data.error || 'Could not change the password.' };
       setUser((u) => ({ ...u, mustChangePassword: false }));
-      setDb(r.data.data);
+      setDb((d) => withArchive(d, r.data.data));
       return { ok: true };
     } catch {
       return { ok: false, error: "Can't reach the server. Your password was not changed." };
@@ -156,7 +156,7 @@ export function AppProvider({ children }) {
         setError('');
         // a list the server left out that is not here any more (signed out meanwhile): load everything again
         if (next?.kept?.some((k) => !dbRef.current || !(k in dbRef.current))) loadData();
-        else setDb((d) => withKept(d, next));
+        else setDb((d) => withArchive(d, withKept(d, next)));
         if (DONE[name] && !args?.preview) setDone({ id: Date.now(), text: DONE[name] }); // a short "done" message slides in
         return r.data.result;
       }
@@ -167,6 +167,22 @@ export function AppProvider({ children }) {
     }
     return null;
   }, [signedOut, loadData]);
+
+  // the evaluations of finished periods, loaded when a page shows one (each once; a failed one is tried again on the next page)
+  const loadPeriods = useCallback((ids) => {
+    for (const id of ids) {
+      if (loading.current.has(id)) continue;
+      loading.current.add(id);
+      const s = session.current;
+      api(`/api/period-data?periodId=${encodeURIComponent(id)}`).then((r) => {
+        if (s !== session.current) return;
+        if (r.ok) setDb((d) => withPeriod(d, r.data));
+        else if (r.status === 401) signedOut(r.data.error || ENDED);
+        else setError(r.data.error || 'Could not load the evaluations of this period.');
+      }, () => setError("Can't reach the server. The evaluations of this period could not be loaded."))
+        .finally(() => { if (s === session.current) loading.current.delete(id); });
+    }
+  }, [signedOut]);
 
   /** Autosave of an evaluation: no message, no page reload; the saved draft is kept in the page's data. */
   const autosave = useCallback(async (taskId, draft, { keepalive = false } = {}) => {
@@ -182,7 +198,7 @@ export function AppProvider({ children }) {
   }, [signedOut]);
 
   return (
-    <Ctx.Provider value={{ db, user, checking, error, clearError: () => setError(''), notice, clearNotice: () => setNotice(''), done, clearDone: () => setDone(null), act, autosave, login, logout, changePassword, reload: loadData }}>
+    <Ctx.Provider value={{ db, user, checking, error, clearError: () => setError(''), notice, clearNotice: () => setNotice(''), done, clearDone: () => setDone(null), act, autosave, login, logout, changePassword, reload: loadData, loadPeriods }}>
       {children}
     </Ctx.Provider>
   );

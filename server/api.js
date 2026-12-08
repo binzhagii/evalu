@@ -4,6 +4,7 @@
 //   GET  /api/auth/me          who am I?
 //   POST /api/auth/logout      sign out
 //   GET  /api/data             the data this user is allowed to see
+//   GET  /api/period-data?periodId=   the evaluations of one finished period (HR and the VPs get those when a page opens it)
 //   GET  /api/audit            audit log (HR only): who viewed, changed or released results
 //   POST /api/actions/<name>   make a change      (see server/actions.js)
 //                              e.g. changePassword, createUser, resetPassword
@@ -16,7 +17,7 @@ import { handleAuthRoute, currentUser, sessionHash, IDLE_TEXT } from './auth.js'
 import { rateLimited, sameOrigin } from './guard.js';
 import { actions, describeAction } from './actions.js';
 import { runDailyAutomation, dailyWorkDue, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
-import { viewFor } from './view.js';
+import { viewFor, periodData } from './view.js';
 import { queueNotifications, queueAccounts, clearOutbox, startMailer } from './mail.js';
 import { send, readJson, HttpError } from './http.js';
 import { oneAtATime } from './queue.js';
@@ -155,6 +156,12 @@ export async function handleApi(req, res) {
       await automationOnOpen();
       logResultViews(getDb(), user);
       send(res, 200, viewFor(getDb(), user));
+      return true;
+    }
+    if (route === 'GET /api/period-data') {
+      const p = getDb().periods.find((x) => x.id === url.searchParams.get('periodId'));
+      if (!p) throw new HttpError(404, 'This period does not exist any more.');
+      send(res, 200, periodData(getDb(), user, p.id)); // the same rules as the rest of the data: only what this person may see
       return true;
     }
     if (route === 'GET /api/audit/verify') {

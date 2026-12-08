@@ -124,7 +124,7 @@ function readClassFile(rows, { mapping = null, profile = null } = {}) {
   const known = first.some((c) => Object.values(COLUMNS).some((re) => re.test(c.toLowerCase().replace(/\s+/g, ' ').trim())));
   if (!known && first.some((c) => c.includes('@'))) {
     // no column titles: read in the order of the example file (as before)
-    const n = Math.max(...rows.map((r) => r.cells.length)), order = fixedFor(n);
+    const n = rows.reduce((m, r) => Math.max(m, r.cells.length), 0), order = fixedFor(n); // (no Math.max(...rows): a file can have 100,000 rows)
     const columns = Array.from({ length: n }, (_, i) => ({ title: `Column ${i + 1}`, field: order[i] || null }));
     const by = Object.fromEntries(Object.entries(FIXED_ORDER).map(([k, list]) => [k, Object.fromEntries(list.map((f, i) => [f, i]))]));
     return { layout: 'rows', at: (cells) => (cells.length >= 7 ? by[7] : cells.length === 6 ? by[6] : by[4]), rows, columns, missing: [], titled: false, stop: false, notes: [], mapping: null, custom: false };

@@ -4,21 +4,64 @@
 import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask, tasksOf, tasksBy } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
 import { stampOf } from './db.js';
-import { targetType, targetTypesOf } from '../src/lib/logic.js';
+import { targetType, targetTypesOf, toolsOfPeriod } from '../src/lib/logic.js';
+import { cyclePeriod } from '../src/lib/cycle.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
 const COUNT_ONLY = Object.freeze({ redacted: true, answers: {}, weights: {}, comment: null });
 
 /**
+ * QA-04: the finished periods HR and the VPs get without their evaluations; a page that shows one loads it
+ * (periodData). The period the Overview's checklist is about is always sent whole.
+ */
+export function archivedPeriods(db, user) {
+  if (user.role !== 'HR' && user.role !== 'DIR') return [];
+  const now = cyclePeriod(db);
+  return db.periods.filter((p) => p.finished && p !== now && (user.role === 'HR' || canSeeAll(user, p))).map((p) => p.id);
+}
+
+let summary = { key: null, value: null };
+/**
+ * What HR's pages need to know about the periods sent without their evaluations: the tools, evaluator groups, classes
+ * and questions they used (a used one is kept, not deleted), and each period's tools with the number of answers.
+ */
+function archiveSummary(db, ids) {
+  const key = `${stampOf('tasks', 'responses', 'answers', 'instruments', 'instrument_items', 'users', 'sections', 'periods', 'formulas', 'group_weights')}|${ids.join(',')}`;
+  if (summary.key === key) return summary.value;
+  const set = new Set(ids), instruments = new Set(), groups = new Set(), sections = new Set(), answeredSections = new Set(), criteria = new Set();
+  for (const t of db.tasks) {
+    if (!set.has(t.periodId)) continue;
+    groups.add(t.group);
+    if (t.sectionId) sections.add(t.sectionId);
+    if (!t.response) continue;
+    if (t.response.instrumentId) instruments.add(t.response.instrumentId);
+    if (t.sectionId) answeredSections.add(t.sectionId);
+    for (const c of Object.keys(t.response.answers || {})) criteria.add(c);
+  }
+  const tools = Object.fromEntries(ids.map((id) => [id, [...toolsOfPeriod(db, id)].map(([tool, n]) => [tool, n.answered])]));
+  summary = { key, value: { instruments: [...instruments], groups: [...groups], sections: [...sections], answeredSections: [...answeredSections], criteria: [...criteria], tools } };
+  return summary.value;
+}
+
+/** The evaluations of one period (an archived one, when a page opens it), with the same rules as viewFor. */
+export function periodData(db, user, periodId) {
+  const { tasks, assignments } = viewFor(db, user, null, periodId);
+  return { periodId, tasks, ...(assignments && { assignments }) };
+}
+
+/**
  * have: the stamps of the lists the browser already has ({ tasks, results }), sent with a change. QA-04: HR's evaluations
  * are the biggest part of the data (75 MB at university size); when a change did not touch them, they are not sent
  * again: `kept` names the lists the browser keeps.
  */
-export function viewFor(db, user, have = null) {
+export function viewFor(db, user, have = null, only = null) {
   const isHR = user.role === 'HR';
-  // HR's evaluations follow the evaluations, their answers and the people (their category); stored results only themselves
-  const stamps = isHR ? { tasks: stampOf('tasks', 'responses', 'answers', 'users'), results: stampOf('results') } : null;
+  // finished periods come without their evaluations (only = one period: just its evaluations)
+  const archived = only ? [] : archivedPeriods(db, user), out = new Set(archived);
+  // HR's evaluations follow the evaluations, their answers, the people (their category) and which periods are left out;
+  // stored results only themselves
+  const stamps = isHR ? { tasks: `${stampOf('tasks', 'responses', 'answers', 'users')}.${archived.join('.')}`, results: stampOf('results') } : null;
   const kept = isHR && have ? Object.keys(stamps).filter((k) => have[k] === stamps[k]) : [];
   const period = new Map(db.periods.map((p) => [p.id, p]));
   const people = new Map(db.users.map((u) => [u.id, u]));
@@ -58,6 +101,7 @@ export function viewFor(db, user, have = null) {
     }
   }
   for (const t of kept.includes('tasks') ? [] : db.tasks) {
+    if (out.has(t.periodId) || (only && t.periodId !== only)) continue;
     if (mine && !mine.has(t)) continue;
     const p = period.get(t.periodId);
     const target = people.get(t.targetId);
@@ -81,7 +125,11 @@ export function viewFor(db, user, have = null) {
       show(t, t.response ? COUNT_ONLY : null);
     }
   }
-  tasks.push(...others.sort((a, b) => (a.id < b.id ? -1 : 1)));
+  // a loop, not push(...others): from the second semester HR has more evaluations than one call can take
+  for (const t of others.sort((a, b) => (a.id < b.id ? -1 : 1))) tasks.push(t);
+  // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
+  const assignments = isHR && !kept.includes('tasks') ? db.tasks.filter((t) => t.group !== 'ST' && !out.has(t.periodId) && (!only || t.periodId === only)).map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })) : null;
+  if (only) return { tasks, assignments };
 
   const head = isResultHead(user);
   const pastVisible = (r) => {
@@ -142,8 +190,9 @@ export function viewFor(db, user, have = null) {
     formulas: db.formulas || [],
     ...(!kept.includes('results') && { results: isHR ? db.results || [] : [] }), // results stored at closing (HR checks them against a fresh computation)
     ...(!kept.includes('tasks') && { tasks }),
-    // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
-    ...(isHR && !kept.includes('tasks') && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })) }),
+    ...(assignments && { assignments }),
+    // the periods sent without their evaluations, and (HR) what the pages need to know about them
+    ...(archived.length && { archive: { periods: archived, ...(isHR && archiveSummary(db, archived)) } }),
     // the browser keeps these fields from the data it has (the evaluations come with their assignments)
     ...(isHR && { settings: db.settings || {}, stamps, kept: kept.flatMap((k) => (k === 'tasks' ? ['tasks', 'assignments'] : [k])) }),
     requests,

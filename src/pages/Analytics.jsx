@@ -3,11 +3,13 @@
 import { useMemo, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, BarChart, Bar, Legend } from 'recharts';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
+import { isLoaded } from '../lib/archive';
 import {
   computeAll, canSeeAll, hasFinal, itemStats, sectionStatsByRole, targetsOf, targetsInDept, countedSections, personIn, policyFor, ruleWords, deptName, groupName,
   formOfTask, itemCategory, interpretation, commentParts, cronbachAlpha, alphaLabel, convertScore, finalMax, periodMax, currentPolicy, scaleText, evaluateeRoleName, targetType, userById,
 } from '../lib/logic';
-import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct, Empty } from '../ui';
+import { Card, PeriodPicker, Select, Badge, Tabs, useTab, usePages, fmt, pct, Empty, Loading } from '../ui';
 import { summarizeTopics } from '../lib/comments';
 
 const NO_ANIM = { isAnimationActive: false }; // no moving graphics
@@ -143,14 +145,18 @@ export default function Analytics() {
   const [pidSel, setPid] = useState(periods[periods.length - 1]?.id);
   const [allCats, setAllCats] = useState(false);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
+  // the period shown and the one before it (its questions); Over time: every period (finished ones are loaded now)
+  const need = tab === 'time' ? periods.map((p) => p.id) : [pid, periods[periods.findIndex((p) => p.id === pid) - 1]?.id];
+  const ready = usePeriods(need);
   const data = useMemo(() => {
     const m = {};
-    periods.forEach((p) => { m[p.id] = computeAll(db, p.id).filter(hasFinal); });
+    periods.forEach((p) => { if (isLoaded(db, p.id)) m[p.id] = computeAll(db, p.id).filter(hasFinal); });
     return m;
   }, [db, user]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!periods.length) return <Card>{user.role === 'HR'
     ? <Empty icon="trend" title="No closed evaluation period yet">Patterns appear here when an evaluation period closes.</Empty>
     : <Empty icon="trend" title="No results released to you yet">Patterns appear here after HR closes a period and releases its results.</Empty>}</Card>;
+  if (!ready) return <Loading db={db} ids={need.filter((id) => id && !isLoaded(db, id))} />;
 
   const period = periods.find((p) => p.id === pid);
   const pol = policyFor(db, pid);

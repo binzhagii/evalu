@@ -560,7 +560,8 @@ export function formForTask(db, task) {
 export const formOfTask = (db, task) =>
   (task.response?.instrumentId && db.instruments.find((i) => i.id === task.response.instrumentId)) || formForTask(db, task);
 /** FR4: a form that already has submitted evaluations can't be edited; a new version is made instead. */
-export const formUsed = (db, ins) => db.tasks.some((t) => t.response && t.response.instrumentId === ins.id);
+export const formUsed = (db, ins) => db.tasks.some((t) => t.response && t.response.instrumentId === ins.id)
+  || !!db.archive?.instruments?.includes(ins.id); // (answered in a finished period the browser has no evaluations of)
 export const itemCategory = (it) => (it.category || '').trim() || 'General';
 
 /**
@@ -820,7 +821,7 @@ export function groupUse(db, id) {
   return { categories, list: [...new Set(list)] };
 }
 /** Did an evaluator group ever count or rate? Then it is archived, not deleted. */
-export const groupUsedBefore = (db, id) => db.tasks.some((t) => t.group === id)
+export const groupUsedBefore = (db, id) => db.tasks.some((t) => t.group === id) || !!db.archive?.groups?.includes(id)
   || db.periods.some((p) => Object.values(p.formulas || {}).some((f) => f.components?.some((c) => c.group === id)) || Object.values(p.rules || {}).some((r) => id in r))
   || (db.formulas || []).some((f) => f.status === 'archived' && f.config.components.some((c) => c.group === id));
 /** The people of one department in a period (as they were then). */
@@ -925,6 +926,9 @@ export function toolsOfPeriod(db, periodId) {
   const p = periodById(db, periodId);
   const out = new Map(), forms = new Map();
   if (!p) return out;
+  // a finished period the browser has no evaluations of: the server counted them (they don't change any more)
+  const done = db.archive?.tools?.[periodId];
+  if (done) return new Map(done.map(([id, n]) => [id, { answered: n, waiting: 0 }]));
   const add = (id, k) => { if (!id) return; if (!out.has(id)) out.set(id, { answered: 0, waiting: 0 }); out.get(id)[k]++; };
   const formId = (t) => {
     const key = `${t.targetId}|${t.targetType || targetType(db, userById(db, t.targetId))}|${t.group}|${t.sectionId || ''}`;

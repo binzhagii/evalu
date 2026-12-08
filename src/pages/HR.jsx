@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import {
   STAGES, STAGE_LABEL, taskStatus, userById, periodById, sectionStats, targetsOf, deptName, groupName,
   groupsOf, isExemptSection, isTeacher, pendingApprovals, periodCovers, CLASS_TYPES, approvalRuleText, plural, policyFor, currentPolicy, activeDepts, schoolDepts, hasRule, ruleWords, ruleMark, participationForecast,
@@ -14,7 +15,7 @@ const classTypesFor = (teacher) => (teacher?.position === 'ci'
   : Object.entries(CLASS_TYPES).filter(([k]) => k !== 'skills'));
 import { QrButton } from './ClassQr';
 import { csvCell } from '../lib/csv';
-import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNav, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge, Icon } from '../ui';
+import { Card, StatusBadge, RuleNote, PeriodPicker, Select, Badge, Meter, Empty, pct, newestFirst, usePages, useNav, useNavArgs, useTab, Tabs, Screen, ask, ForecastBadge, Icon, Loading } from '../ui';
 import { StatusOf } from './Tools';
 import { raters, usedFor } from '../lib/toolWords';
 
@@ -283,6 +284,7 @@ export function Assignments() {
   const [pidSel, setPid] = useState(args.periodId || newest);
   // the chosen period, or the newest one if none is chosen yet (or it was deleted)
   const pid = db.periods.some((p) => p.id === pidSel) ? pidSel : newest;
+  const ready = usePeriods([pid]);
   const [msg, setMsg] = useState('');
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');
@@ -309,6 +311,7 @@ export function Assignments() {
     .map((r) => { const sec = db.sections.find((x) => x.id === r.sectionId); return { ...r, sec, status: statusOf(r), who: r.group === 'ST' ? `Students of ${sec?.code || 'a class'}` : userById(db, r.evaluatorId)?.name || '' }; });
   const listed = all.filter((r) => (!grp || r.group === grp) && (!st || r.status === st) && (!s || `${r.who} ${userById(db, r.targetId)?.name || ''} ${r.sec?.subject || ''}`.toLowerCase().includes(s)));
   const { rows, bar } = usePages(listed, `${pid}|${s}|${grp}|${st}`);
+  if (!ready) return <Loading db={db} ids={[pid]} />;
   if (!db.periods.length) return <Card><Empty icon="calendar" title="No evaluation period yet">Create one under Dates &amp; release first.</Empty></Card>;
 
   const addOne = async () => {
@@ -525,7 +528,7 @@ function NotEvaluated({ list, past }) {
   const add = () => { const v = word.trim().replace(/\s+/g, ' '); if (v && !words.some((w) => w.toLowerCase() === v.toLowerCase())) setWords([...words, v]); setWord(''); };
   // what saving would do to the classes of this semester and later ones
   const pattern = exemptPattern(words), changed = db.sections.filter((s) => !isPastClass(db, s) && s.evaluated == null && saysExempt(s, pattern) !== isExemptSection(s));
-  const answered = new Set(db.tasks.filter((t) => t.response && t.sectionId).map((t) => t.sectionId));
+  const answered = new Set([...db.tasks.filter((t) => t.response && t.sectionId).map((t) => t.sectionId), ...(db.archive?.answeredSections || [])]);
   const stop = changed.filter((s) => !isExemptSection(s) && !answered.has(s.id)), start = changed.filter((s) => isExemptSection(s)), kept = changed.filter((s) => !isExemptSection(s) && answered.has(s.id));
   const names = (some) => `${some.slice(0, 5).map((s) => `${s.code} · ${s.subject}`).join('; ')}${some.length > 5 ? '…' : ''}`;
   const lines = [stop.length && `${plural(stop.length, 'class', 'classes')} would no longer be evaluated: ${names(stop)}`, start.length && `${plural(start.length, 'class', 'classes')} would be evaluated: ${names(start)}`, kept.length && `${plural(kept.length, 'class stays', 'classes stay')} evaluated because students already answered: ${names(kept)}`].filter(Boolean);
@@ -582,7 +585,7 @@ export function Classes() {
   const [msg, setMsg] = useState('');
   const suggested = db.sections.filter((s) => s.term === term && suggestClassType(db, s));
   const faculty = db.users.filter((u) => isTeacher(u) && u.active);
-  const used = new Set(db.tasks.map((t) => t.sectionId).filter(Boolean));
+  const used = new Set([...db.tasks.map((t) => t.sectionId).filter(Boolean), ...(db.archive?.sections || [])]);
   const [dept, setDept] = useState('');
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');

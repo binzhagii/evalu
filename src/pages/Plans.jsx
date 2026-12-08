@@ -2,8 +2,9 @@
 // read and confirmed by the person, and checked against the next term's rating and the same areas.
 import { useState } from 'react';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import { computeAll, categoryAverages, needsPlan, planProgress, planStatus, PLAN_OUTCOMES, policyFor, personIn, interpretation, userById, stageAtLeast, isResultHead, TARGET_TYPES, localDay } from '../lib/logic';
-import { Card, Badge, Select, Empty, fmt, ask } from '../ui';
+import { Card, Badge, Select, Empty, fmt, ask, Loading } from '../ui';
 
 const day = (iso) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const inDays = (n) => localDay(new Date(Date.now() + n * 86400000));
@@ -53,6 +54,9 @@ export function PlanCard({ plan, canManage }) {
   const period = db.periods.find((p) => p.id === plan.periodId);
   const who = userById(db, plan.targetId);
   const [kind, label] = planStatus(plan);
+  // the plan's period and the later ones (the next rating): finished ones are loaded first
+  const ready = usePeriods(db.periods.slice(Math.max(0, db.periods.indexOf(period))).map((p) => p.id));
+  if (!ready) return <Loading db={db} ids={[plan.periodId]} />;
   const prog = planProgress(db, plan);
   const mine = plan.targetId === user.id;
   if (editing) return <PlanForm targetId={plan.targetId} period={period} plan={plan} onDone={() => setEditing(false)} />;
