@@ -3,14 +3,23 @@
 // everything the user may not see removed. The pages then work as they did.
 import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask, tasksOf, tasksBy } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
+import { stampOf } from './db.js';
 import { targetType, targetTypesOf } from '../src/lib/logic.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
 const COUNT_ONLY = Object.freeze({ redacted: true, answers: {}, weights: {}, comment: null });
 
-export function viewFor(db, user) {
+/**
+ * have: the stamps of the lists the browser already has ({ tasks, results }), sent with a change. QA-04: HR's evaluations
+ * are the biggest part of the data (75 MB at university size); when a change did not touch them, they are not sent
+ * again: `kept` names the lists the browser keeps.
+ */
+export function viewFor(db, user, have = null) {
   const isHR = user.role === 'HR';
+  // HR's evaluations follow the evaluations, their answers and the people (their category); stored results only themselves
+  const stamps = isHR ? { tasks: stampOf('tasks', 'responses', 'answers', 'users'), results: stampOf('results') } : null;
+  const kept = isHR && have ? Object.keys(stamps).filter((k) => have[k] === stamps[k]) : [];
   const period = new Map(db.periods.map((p) => [p.id, p]));
   const people = new Map(db.users.map((u) => [u.id, u]));
   const myClasses = new Set(db.sections.filter((s) => s.facultyId === user.id).map((s) => s.id));
@@ -48,7 +57,7 @@ export function viewFor(db, user) {
       if (p.status === 'open') for (const id of [...myClasses, ...deptClasses]) for (const t of tasksOf(db, p.id, 'sectionId', id)) mine.add(t);
     }
   }
-  for (const t of db.tasks) {
+  for (const t of kept.includes('tasks') ? [] : db.tasks) {
     if (mine && !mine.has(t)) continue;
     const p = period.get(t.periodId);
     const target = people.get(t.targetId);
@@ -131,10 +140,12 @@ export function viewFor(db, user) {
     }),
     policies: db.policies || [],
     formulas: db.formulas || [],
-    results: isHR ? db.results || [] : [], // results stored at closing (HR checks them against a fresh computation)
-    tasks,
+    ...(!kept.includes('results') && { results: isHR ? db.results || [] : [] }), // results stored at closing (HR checks them against a fresh computation)
+    ...(!kept.includes('tasks') && { tasks }),
     // who of the personnel evaluates whom, and whether it is done (without the answers); students are counted per class
-    ...(isHR && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })), settings: db.settings || {} }),
+    ...(isHR && !kept.includes('tasks') && { assignments: db.tasks.filter((t) => t.group !== 'ST').map((t) => ({ id: t.id, periodId: t.periodId, evaluatorId: t.evaluatorId, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, done: !!t.response })) }),
+    // the browser keeps these fields from the data it has (the evaluations come with their assignments)
+    ...(isHR && { settings: db.settings || {}, stamps, kept: kept.flatMap((k) => (k === 'tasks' ? ['tasks', 'assignments'] : [k])) }),
     requests,
     plans,
     pastResults,

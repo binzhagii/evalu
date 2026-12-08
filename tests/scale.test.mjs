@@ -13,7 +13,7 @@ const PER_STUDENT = 6, CLASS_SIZE = 40, TEACHERS_PER_SCHOOL = 70, ANSWERED = 0.6
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-scale-'));
 Object.assign(process.env, { EVALU_DATA_DIR: dir, EVALU_DEMO: '1', EVALU_NO_LOG: '1', EVALU_RATE_LIMIT: '1000000' });
 const { handleApi } = await import('../server/api.js');
-const { getDb, save } = await import('../server/db.js');
+const { getDb, save, draftOf } = await import('../server/db.js');
 const { viewFor } = await import('../server/view.js');
 const L = await import('../src/lib/logic.js');
 
@@ -73,8 +73,7 @@ console.log(size);
 const parts = [];
 {
   const d = structuredClone(getDb());
-  const [, copy] = time(() => structuredClone(d));
-  parts.push(['Copy of the whole database (made before each change by HR)', copy]);
+  parts.push(['Copy made before each HR change (evaluations and notifications are shared, not copied)', time(() => draftOf(getDb()))[1]]);
   parts.push(['Evaluations follow the classes (every day, and after HR changes classes or people)', time(() => L.syncOpenPeriods(d))[1]]);
   parts.push(['Early warnings (once a day)', time(() => L.forecastWarnings(d, open.id))[1]]);
   parts.push(['Reminders (once a day in the last 7 days)', time(() => L.sendReminders(d, open.id))[1]]);
@@ -84,10 +83,10 @@ const parts = [];
 }
 
 /* ---------- through the server ---------- */
-const req = (p, { method = 'GET', cookie, body } = {}) => new Promise((resolve) => {
+const req = (p, { method = 'GET', cookie, body, headers = {} } = {}) => new Promise((resolve) => {
   const s = performance.now();
   // agent: false: a new connection each time (reusing one the server is just closing gives ECONNRESET)
-  const r = http.request({ host: 'localhost', port, path: p, method, agent: false, headers: { ...(cookie && { cookie }), 'accept-encoding': 'gzip', ...(body && { 'content-type': 'application/json' }) } }, (res) => {
+  const r = http.request({ host: 'localhost', port, path: p, method, agent: false, headers: { ...headers, ...(cookie && { cookie }), 'accept-encoding': 'gzip', ...(body && { 'content-type': 'application/json' }) } }, (res) => {
     const chunks = []; res.on('data', (c) => chunks.push(c)); res.on('end', () => {
       const buf = Buffer.concat(chunks), ms = performance.now() - s;
       const plain = res.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(buf) : buf;
@@ -111,16 +110,21 @@ const first = await req('/api/data', { cookie: hr });
 const [due, dueMs] = time(() => L.dailyWorkDue(getDb()));
 parts.splice(1, 0, [`Checking whether daily work is due (every 5 minutes, and when somebody opens evalU)${due ? '' : ': nothing due, so no copy is made'}`, dueMs]);
 const opening = [];
+let hrStamps = null;
+// what HR's browser sends with a change: the stamps of the lists it has (unchanged ones do not come back)
+const have = () => (hrStamps ? { 'X-Evalu-Have': Object.entries(hrStamps).map(([k, v]) => `${k}=${v}`).join(',') } : {});
 for (const [who, u] of [['HR', 'hr'], ['VP', 'vp'], ['Dean', 'dean_a'], ['Program chair', 'chair_a'], ['Teacher', 't_a_1'], ['Student', 's_0']]) {
   const c = u === 'hr' ? hr : await login(u);
   const runs = [];
   for (let i = 0; i < 3; i++) runs.push(await req('/api/data', { cookie: c }));
   if (runs.some((r) => r.status !== 200)) errors++;
   opening.push({ who, size: runs[0].size, sent: runs[0].sent, ms: Math.min(...runs.map((r) => r.ms)) });
+  if (u === 'hr') hrStamps = runs.at(-1).data.stamps;
 }
-const change = await req('/api/actions/markNotificationsRead', { method: 'POST', cookie: hr, body: {} });
+const change = await req('/api/actions/markNotificationsRead', { method: 'POST', cookie: hr, body: {}, headers: have() });
+hrStamps = change.data.data?.stamps || hrStamps;
 // a change that saves the database (and makes the evaluations follow): HR renames a department
-const rename = await req('/api/actions/updateDepartment', { method: 'POST', cookie: hr, body: { deptId: colleges[0], name: `${data.departments.find((d) => d.id === colleges[0]).name} (renamed)` } });
+const rename = await req('/api/actions/updateDepartment', { method: 'POST', cookie: hr, body: { deptId: colleges[0], name: `${data.departments.find((d) => d.id === colleges[0]).name} (renamed)` }, headers: have() });
 if (rename.status !== 200) errors++;
 const one = await login('s_7');
 const oneData = (await req('/api/data', { cookie: one })).data;
@@ -174,8 +178,8 @@ const md = [
   '',
   '| Situation | Result |',
   '|---|---|',
-  `| HR marks the notifications read (a change that saves only those rows) | ${sec(change.ms)}, and ${MB(change.size)} of data comes back |`,
-  `| HR renames a department (a change that copies and saves the whole database) | ${sec(rename.ms)} |`,
+  `| HR marks the notifications read | ${sec(change.ms)}, and ${MB(change.size)} of data comes back |`,
+  `| HR renames a department (a change that is saved and makes the evaluations follow the classes) | ${sec(rename.ms)}, and ${MB(rename.size)} of data comes back |`,
   `| One student submits | ${oneSubmit ? sec(oneSubmit.ms) : 'no evaluation left to answer'} |`,
   `| 50 students open evalU and submit at the same moment | all done in ${sec(rushAll)}; 95% opened within ${sec(p95(rush.map((r) => r.open)))} and submitted within ${sec(p95(rush.map((r) => r.submit)))}; ${rush.filter((r) => r.ok).length} submitted |`,
   `| HR opens evalU while a student submits | HR ${sec(hrOpen.ms)}; the student waits ${stSubmit ? sec(stSubmit.ms) : '-'} |`,

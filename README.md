@@ -399,7 +399,7 @@ Requirements from Chapter 3, Tables 8 and 9.
 | `npm run start:demo` | The same server with the sample data (demo mode) |
 | `npm run reset-hr -- <username>` | Gives an HR account a new temporary password (run on the server) |
 | `npm test` | Logic, backend and validation tests (temporary databases) |
-| `npm run test:validation` | 190 validation cases (the panel's scenarios, the QA audit fixes and API security); writes `docs/test-report.md` |
+| `npm run test:validation` | 191 validation cases (the panel's scenarios, the QA audit fixes and API security); writes `docs/test-report.md` |
 | `npm run test:load` | 35 simultaneous users; writes `docs/load-test-report.md` (`npm run test:load -- 100` for another number) |
 | `npm run test:scale` | University size: 20,000 students in 3,000 classes, 120,000 evaluations; times the daily work, HR's results and each role's opening; writes `docs/load-test-report-ub.md` (`npm run test:scale -- 5000` for another number). Takes several minutes and about 2 GB of memory |
 | `npm run lint` | Code checks with oxlint |
@@ -426,6 +426,8 @@ All data lives on a small Node server in `server/`. The browser only shows it.
 The database is SQLite (built into Node), stored in `server/data/evalu.db`. To look inside it, open the file with a tool like **DB Browser for SQLite**, preferably while the app is stopped.
 
 Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_students`, `criteria`, `instruments` (forms), `instrument_items`, `group_weights`, `formulas` (versioned configurations), `periods`, `tasks`, `responses`, `answers`, `results` (stored with computation snapshots), `policies`, `notifications`, `result_requests`, `past_results`, `audit_log`, `sessions`. The schema is at the top of `server/db.js`.
+
+How a change is saved (built for university size, see `npm run test:scale`): the data is kept in memory. A change works on a copy and is saved only if it does not fail. The two long lists, evaluations (with their answers) and notifications, are not copied: their records are shared and locked, so code that would change one in place fails at once, and a change puts a new record in its place instead. Saving writes only the records that were added, replaced or removed. HR's browser sends the stamps of the lists it has with each change; when the evaluations (or the stored results) did not change, they are not sent again.
 
 | File | What it does |
 | --- | --- |

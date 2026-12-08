@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 
 // All data now lives on the server (server/api.js). This file:
 //  - signs in/out (session is an HttpOnly cookie the browser sends automatically)
@@ -34,10 +34,15 @@ const DONE = {
 
 const ENDED = 'Your session has ended. Please sign in again.';
 
-async function api(path, body) {
+/* QA-04: HR's evaluations are the biggest part of the data. With a change, the browser sends the stamps of the lists
+   it has; the server leaves out the ones that did not change (`kept`), and they are taken from the data already here. */
+const haveHeader = (d) => (d?.stamps ? { 'X-Evalu-Have': Object.entries(d.stamps).map(([k, v]) => `${k}=${v}`).join(',') } : {});
+const withKept = (d, next) => (next?.kept?.length && d ? { ...next, ...Object.fromEntries(next.kept.map((k) => [k, d[k]])) } : next);
+
+async function api(path, body, extra = {}) {
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: body ? { 'Content-Type': 'application/json', ...extra } : undefined,
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
@@ -53,6 +58,8 @@ export function AppProvider({ children }) {
   const [notice, setNotice] = useState(''); // good news shown on the sign-in screen, e.g. "You have logged out"
   const [done, setDone] = useState(null); // { id, text }: the short confirmation after a change is saved
   const [idleMinutes, setIdleMinutes] = useState(30); // the server signs out a session not used for this long
+  const dbRef = useRef(null); // the data now, for the stamps sent with a change
+  useEffect(() => { dbRef.current = db; }, [db]);
 
   const signedOut = useCallback((msg = '', ok = '') => {
     setUser(null); setDb(null); setError(msg); setNotice(ok);
@@ -143,9 +150,13 @@ export function AppProvider({ children }) {
    */
   const act = useCallback(async (name, args = {}) => {
     try {
-      const r = await api(`/api/actions/${name}`, args);
+      const r = await api(`/api/actions/${name}`, args, haveHeader(dbRef.current));
       if (r.ok) {
-        setError(''); setDb(r.data.data);
+        const next = r.data.data;
+        setError('');
+        // a list the server left out that is not here any more (signed out meanwhile): load everything again
+        if (next?.kept?.some((k) => !dbRef.current || !(k in dbRef.current))) loadData();
+        else setDb((d) => withKept(d, next));
         if (DONE[name] && !args?.preview) setDone({ id: Date.now(), text: DONE[name] }); // a short "done" message slides in
         return r.data.result;
       }
@@ -155,7 +166,7 @@ export function AppProvider({ children }) {
       setError("Can't reach the server. Your change was not saved.");
     }
     return null;
-  }, [signedOut]);
+  }, [signedOut, loadData]);
 
   /** Autosave of an evaluation: no message, no page reload; the saved draft is kept in the page's data. */
   const autosave = useCallback(async (taskId, draft, { keepalive = false } = {}) => {

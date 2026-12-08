@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { isInstitutionalEmail, INSTITUTION_DOMAIN } from '../src/lib/logic.js';
 import { DEMO_PASSWORD } from '../src/lib/seed.js';
-import { findUserByUsername, findUserByEmail, addAudit, findUserById, createSession, findSession, deleteSession, deleteExpiredSessions, getDb, save } from './db.js';
+import { findUserByUsername, findUserByEmail, addAudit, findUserById, createSession, findSession, deleteSession, deleteExpiredSessions, getDb, draftOf, save } from './db.js';
 import { verifyPassword, hashPassword, sha256 } from './secrets.js';
 import { send, readJson, parseCookies } from './http.js';
 import { DEMO, TRUST_PROXY, LIMITS } from './config.js';
@@ -101,7 +101,7 @@ const DUMMY_HASH = await hashPassword(randomBytes(16).toString('hex'));
 /** Change one account outside an action (in the same queue as every other change). */
 function updateAccount(id, change) {
   return oneAtATime(async () => {
-    const draft = structuredClone(getDb());
+    const draft = draftOf(getDb());
     const u = draft.users.find((x) => x.id === id);
     if (!u) return;
     await change(u);

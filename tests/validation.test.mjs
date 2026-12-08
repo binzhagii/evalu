@@ -1890,6 +1890,43 @@ try {
     L.runDailyAutomation(w, at);
     return { draftSeen, sameResults, sameViews, notify: [n1, n2, n3, n4], due: [dueBefore, L.dailyWorkDue(w, at), L.dailyWorkDue(w, at + 86400000)] };
   });
+
+  await tc('TC-191', 'Speed: HR changes save and send only what changed', 'The evaluations and notifications are locked against changes in place; HR renames a department with the stamps of its data, then without them; HR adds a teacher (new evaluations); a student saves a draft, then HR changes something with its old stamps; what is in memory is what the database has', { locked: true, keptAfterRename: ['tasks', 'assignments', 'results'], fullWithoutStamps: true, newEvaluationsSent: true, afterOtherChange: true, sameAsDatabase: true }, async () => {
+    const live = getDb();
+    let locked = Object.isFrozen(live.tasks[0]) && Object.isFrozen(live.notifications[0] || {});
+    try { live.tasks[0].group = 'X'; locked = false; } catch { /* refused: it is locked */ }
+    const hd = (stamps) => ({ cookie: hr, 'X-Evalu-Have': Object.entries(stamps).map(([k, v]) => `${k}=${v}`).join(',') });
+    const first = (await raw('/api/data', { headers: { cookie: hr } })).data;
+    const dept = live.departments.find((d) => d.id === 'B');
+    const renamed = (await raw('/api/actions/updateDepartment', { method: 'POST', headers: hd(first.stamps), body: { deptId: 'B', name: `${dept.name} ` } })).data.data;
+    const keptAfterRename = renamed.kept;
+    const plain = (await raw('/api/actions/updateDepartment', { method: 'POST', headers: { cookie: hr }, body: { deptId: 'B', name: dept.name } })).data.data;
+    const fullWithoutStamps = Array.isArray(plain.tasks) && plain.tasks.length > 0 && !plain.kept.length;
+    const before = plain.tasks.length;
+    const added = (await raw('/api/actions/createUser', { method: 'POST', headers: hd(plain.stamps), body: { name: 'Stamp Teacher', username: 'stamp_t', email: 'stamp_t@ubaguio.edu', role: 'TP', position: 'faculty', dept: 'B' } })).data.data;
+    const newEvaluationsSent = !added.kept.includes('tasks') && added.tasks.length > before && added.stamps.tasks !== plain.stamps.tasks;
+    // somebody else changes an evaluation: HR's stamps are old, so the evaluations come again
+    const open = new Set(getDb().periods.filter((p) => p.status === 'open' && !L.notStarted(p) && !L.deadlinePassed(p)).map((p) => p.id));
+    const t = getDb().tasks.find((x) => open.has(x.periodId) && !x.response && x.evaluatorId !== 'hr' && getDb().users.find((u) => u.id === x.evaluatorId)?.active !== false);
+    let afterOtherChange = t ? false : 'no open evaluation';
+    if (t) {
+      const c = await login(getDb().users.find((u) => u.id === t.evaluatorId).username);
+      const saved = await act(c, 'saveDraft', { taskId: t.id, answers: { [L.formForTask(getDb(), t).items[0].criterionId]: 3 } });
+      if (saved.status !== 200) afterOtherChange = `draft not saved: ${saved.status} ${saved.data.error}`;
+      const again = (await raw('/api/actions/markNotificationsRead', { method: 'POST', headers: hd(added.stamps), body: {} })).data.data;
+      if (afterOtherChange === false) afterOtherChange = !again.kept.includes('tasks') && Array.isArray(again.tasks);
+    }
+    // memory and database: the same evaluations, drafts, answers and notifications
+    const now = getDb();
+    const ids = (rows) => rows.map((r) => r.id).sort().join();
+    const drafts = Object.fromEntries(sql.prepare('SELECT id, draft FROM tasks').all().map((r) => [r.id, r.draft]));
+    const sameAsDatabase = ids(sql.prepare('SELECT id FROM tasks').all()) === ids(now.tasks)
+      && now.tasks.every((x) => (drafts[x.id] ?? null) === (x.draft ? JSON.stringify(x.draft) : null))
+      && sql.prepare('SELECT count(*) n FROM responses').get().n === now.tasks.filter((x) => x.response).length
+      && sql.prepare('SELECT count(*) n FROM answers').get().n === now.tasks.reduce((a, x) => a + (x.response ? Object.keys(x.response.answers).length : 0), 0)
+      && ids(sql.prepare('SELECT id FROM notifications').all()) === ids(now.notifications);
+    return { locked, keptAfterRename, fullWithoutStamps, newEvaluationsSent, afterOtherChange, sameAsDatabase };
+  });
 } finally {
   server.close();
 }
@@ -1906,7 +1943,7 @@ const md = [
   '',
   'Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.',
   'Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;',
-  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part N speed at university size (look-ups give the same results); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
+  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part N speed at university size (look-ups give the same results; HR changes save and send only what changed); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
   '',
   '| ID | Requirement | Scenario | Expected | Actual | Result |',
   '|---|---|---|---|---|---|',

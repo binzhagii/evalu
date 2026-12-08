@@ -10,7 +10,7 @@
 //   GET  /api/health           is the server and its database working? (for monitoring; no sign-in)
 //
 // Used by the Vite dev server (vite.config.js) and the production server (server/index.js).
-import { getDb, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
+import { getDb, draftOf, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
 import { ensureSeeded } from './seed.js';
 import { handleAuthRoute, currentUser, sessionHash, IDLE_TEXT } from './auth.js';
 import { rateLimited, sameOrigin } from './guard.js';
@@ -49,7 +49,7 @@ async function runAction(name, args, user, req) {
       result = await action.run(draft, args, user, ctx);
       saveChanged(draft, ctx.changed);
     } else {
-      draft = structuredClone(getDb());               // change a copy...
+      draft = draftOf(getDb());                       // change a copy (QA-04: the long lists are shared, frozen)...
       result = await action.run(draft, args, user, ctx);
       if (FOLLOWED.has(name) && !args?.preview) {
         const r = syncOpenPeriods(draft);
@@ -81,7 +81,7 @@ function dailyAutomation() {
     automationDue = false; lastAutomation = Date.now();
     if (!dailyWorkDue(getDb())) return; // nothing due today: no copy of the database (QA-04)
     const before = new Set(getDb().notifications.map((n) => n.id));
-    const draft = structuredClone(getDb());
+    const draft = draftOf(getDb());
     const open = new Set(draft.periods.filter((p) => p.status === 'open').map((p) => p.id));
     if (!runDailyAutomation(draft)) return;
     save(draft);
@@ -183,7 +183,9 @@ export async function handleApi(req, res) {
         throw new HttpError(400, 'Invalid request.');
       }
       const result = await runAction(m[1], args, user, req);
-      send(res, 200, { result, data: viewFor(getDb(), user) });
+      // the stamps of the lists the browser has ("tasks=…,results=…"): unchanged ones are not sent again (QA-04)
+      const have = Object.fromEntries(String(req.headers['x-evalu-have'] || '').split(',').map((x) => x.trim().split('=')).filter((x) => x.length === 2));
+      send(res, 200, { result, data: viewFor(getDb(), user, have) });
       return true;
     }
 
