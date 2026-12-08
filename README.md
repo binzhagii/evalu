@@ -399,8 +399,9 @@ Requirements from Chapter 3, Tables 8 and 9.
 | `npm run start:demo` | The same server with the sample data (demo mode) |
 | `npm run reset-hr -- <username>` | Gives an HR account a new temporary password (run on the server) |
 | `npm test` | Logic, backend and validation tests (temporary databases) |
-| `npm run test:validation` | 150 validation cases (the panel's scenarios and the QA audit fixes); writes `docs/test-report.md` |
+| `npm run test:validation` | 190 validation cases (the panel's scenarios, the QA audit fixes and API security); writes `docs/test-report.md` |
 | `npm run test:load` | 35 simultaneous users; writes `docs/load-test-report.md` (`npm run test:load -- 100` for another number) |
+| `npm run test:scale` | University size: 20,000 students in 3,000 classes, 120,000 evaluations; times the daily work, HR's results and each role's opening; writes `docs/load-test-report-ub.md` (`npm run test:scale -- 5000` for another number). Takes several minutes and about 2 GB of memory |
 | `npm run lint` | Code checks with oxlint |
 
 ### Project structure

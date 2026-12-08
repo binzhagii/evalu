@@ -408,7 +408,35 @@ export const isEvaluatee = (u) => Array.isArray(u?.evaluateeTypeIds)
   ? u.evaluateeTypeIds.length > 0
   : (u?.role === 'TP' && ['faculty', 'ci', 'dean', 'principal', 'chair', 'aprincipal', 'shead'].includes(u.position)) || u?.role === 'NTP';
 
-export const userById = (db, id) => db.users.find((u) => u.id === id);
+/* ---------- look-ups (QA-04): at university size the lists are long (20,000 people, 120,000 evaluations), so finding a
+   person, a class or the evaluations of a class uses an index instead of reading the whole list each time. An index is
+   built once per list and again when the list is replaced or gets longer or shorter. It holds the same objects, so an
+   answer saved into a task is seen at once. Code that puts another object in the place of one (replaceIn on the
+   server) calls forgetIndexes(list). ---------- */
+const indexes = new WeakMap();
+export function indexed(list, name, build) {
+  let all = indexes.get(list);
+  if (!all || all.size !== list.length) { all = { size: list.length }; indexes.set(list, all); }
+  if (!(name in all)) all[name] = build(list);
+  return all[name];
+}
+export const forgetIndexes = (list) => { indexes.delete(list); };
+/** Map(key -> [items in list order]). */
+function groupBy(list, key) {
+  const m = new Map();
+  for (const x of list) { const k = key(x), a = m.get(k); if (a) a.push(x); else m.set(k, [x]); }
+  return m;
+}
+/** Map(id -> the first item with that id), like list.find. */
+const firstById = (list) => { const m = new Map(); for (const x of list) if (!m.has(x.id)) m.set(x.id, x); return m; };
+const NONE = Object.freeze([]);
+export const userById = (db, id) => indexed(db.users, 'id', firstById).get(id);
+export const sectionById = (db, id) => indexed(db.sections, 'id', firstById).get(id);
+/** The tasks of a period whose field (sectionId, targetId) has this value, in list order. Do not change the list returned. */
+export const tasksOf = (db, periodId, field, value) =>
+  indexed(db.tasks, `${field} per period`, (l) => groupBy(l, (t) => `${t.periodId}|${t[field]}`)).get(`${periodId}|${value}`) || NONE;
+/** Every task of one evaluator, in list order. */
+export const tasksBy = (db, evaluatorId) => indexed(db.tasks, 'evaluatorId', (l) => groupBy(l, (t) => t.evaluatorId)).get(evaluatorId) || NONE;
 export const deptName = (db, id) => db.departments.find((d) => d.id === id)?.name || id;
 /** The school year starts mid-year: from June on it is "this year – next year". */
 export const schoolYearNow = (d = new Date()) => (d.getMonth() >= 5 ? d.getFullYear() : d.getFullYear() - 1);
@@ -461,7 +489,7 @@ export function deptsToConfirm(db) {
 /** A type of class the subject suggests ('lab', 'skills', 'clin-…'), or null. Only for a class HR left as lecture. */
 export function suggestClassType(db, s) {
   if (s.classType || isExemptSection(s)) return null;
-  const t = `${s.subject} ${s.code}`.toLowerCase(), teacher = db.users.find((u) => u.id === s.facultyId);
+  const t = `${s.subject} ${s.code}`.toLowerCase(), teacher = userById(db, s.facultyId);
   if (teacher?.position === 'ci') return /skills?\s*lab|skills laboratory/.test(t) ? 'skills' : null;
   const d = db.departments.find((x) => x.id === s.dept)?.name.toLowerCase() || '';
   if (/clinic|infirmary/.test(t)) return /dent/.test(d) ? 'clin-dent' : /physical therapy|\bpt\b/.test(`${d} ${t}`) ? 'clin-pt' : /med(ical)?\s*tech|\bmls\b/.test(`${d} ${t}`) ? 'clin-mt' : null;
@@ -509,7 +537,7 @@ export function instrumentFor(db, tt, group, dept = null, variant = null, keys =
  * the type most of the person's evaluated classes have (e.g. a clinical instructor in the dental infirmary).
  */
 export function taskVariant(db, task) {
-  if (task.sectionId) return db.sections.find((s) => s.id === task.sectionId)?.classType || null;
+  if (task.sectionId) return sectionById(db, task.sectionId)?.classType || null;
   const count = {};
   const p = periodById(db, task.periodId);
   for (const s of db.sections) if (s.facultyId === task.targetId && !isExemptSection(s) && inTerm(p, s)) count[s.classType || ''] = (count[s.classType || ''] || 0) + 1;
@@ -637,9 +665,9 @@ const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 export const round2 = (x) => (x == null ? null : Math.round((x + Number.EPSILON) * 100) / 100);
 
 export function sectionStats(db, periodId, sectionId, participation = null, targetRole = null) {
-  const sec = db.sections.find((s) => s.id === sectionId);
+  const sec = sectionById(db, sectionId);
   const target = sec && userById(db, sec.facultyId);
-  const tasks = db.tasks.filter((t) => t.periodId === periodId && t.sectionId === sectionId && t.group === 'ST'
+  const tasks = tasksOf(db, periodId, 'sectionId', sectionId).filter((t) => t.group === 'ST'
     && (!targetRole || (t.targetType || targetType(db, target)) === targetRole));
   // a teacher who was replaced: the class is as big as it was, so a few early answers don't become the whole class
   const required = Math.max(tasks.length, sec?.replaced?.sizes?.[periodId] || 0);
@@ -693,9 +721,9 @@ export const ratingGroups = (db, periodId, u, tt = null) => {
 };
 /** Participation statistics for every evaluatee category that has student tasks in this section. */
 export function sectionStatsByRole(db, periodId, sectionId) {
-  const section = db.sections.find((s) => s.id === sectionId);
+  const section = sectionById(db, sectionId);
   const target = section && userById(db, section.facultyId);
-  const roles = [...new Set(db.tasks.filter((t) => t.periodId === periodId && t.sectionId === sectionId && t.group === 'ST')
+  const roles = [...new Set(tasksOf(db, periodId, 'sectionId', sectionId).filter((t) => t.group === 'ST')
     .map((t) => t.targetType || targetType(db, target)).filter(Boolean))];
   return roles.map((tt) => {
     const who = personIn(db, periodId, target, tt);
@@ -724,7 +752,7 @@ export function computeTarget(db, periodId, targetId, opts = {}) {
   const shown = (c) => (m?.usesWeights ? c.weight : m?.equalShares ? +(100 / comps.length).toFixed(2) : null);
   for (const c of comps) {
     const g = c.group;
-    const tasks = db.tasks.filter((t) => t.periodId === periodId && t.targetId === targetId && t.group === g
+    const tasks = tasksOf(db, periodId, 'targetId', targetId).filter((t) => t.group === g
       && (t.targetType || targetType(db, target)) === tt);
     if (g === 'ST') {
       const secIds = [...new Set(tasks.map((t) => t.sectionId))];
@@ -1092,13 +1120,23 @@ export const today = () => localDay();
 
 /** Adds a notification unless one with the same key already exists. Returns true if added. */
 export function notify(draft, { key, userId, kind, text }) {
-  if (key && draft.notifications.some((n) => n.key === key)) return false;
-  draft.notifications.push({ id: uid('n'), key, userId, kind, at: new Date().toISOString(), read: false, text });
+  const list = draft.notifications;
+  const keys = indexed(list, 'key', (l) => new Set(l.map((n) => n.key)));
+  if (key && keys.has(key)) return false;
+  list.push({ id: uid('n'), key, userId, kind, at: new Date().toISOString(), read: false, text });
+  // the set grows with the list, so the next notification does not build it again (other indexes of the list are dropped)
+  keys.add(key);
+  indexes.set(list, { size: list.length, key: keys });
   return true;
 }
 /** "1 class", "3 classes" */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const fmtDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+// remembered: reminders put the same deadline in the text of 20,000 notifications, and formatting a date is slow
+const dates = new Map();
+const fmtDate = (d) => {
+  if (!dates.has(d)) dates.set(d, new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
+  return dates.get(d);
+};
 
 // ---------- FR11 / FR12: participation threshold + notifying the parties concerned ----------
 /**
@@ -1234,7 +1272,7 @@ export function participationForecast(db, periodId, sectionId, now = Date.now(),
   // the pace counts from the period's start date (or, for older periods, from when it was opened)
   const start = p?.startDate ? Date.parse(p.startDate + 'T00:00:00') : p?.openedAt ? Date.parse(p.openedAt) : null;
   if (!p || p.status !== 'open' || start == null) return null;
-  const sec = db.sections.find((x) => x.id === sectionId);
+  const sec = sectionById(db, sectionId);
   if (sec && !hasRule(participationFor(db, periodId, sec, targetRole))) return null; // no rule, nothing to reach
   const st = targetRole
     ? sectionStatsByRole(db, periodId, sectionId).find((x) => x.targetRole === targetRole)
@@ -1284,6 +1322,27 @@ export function forecastWarnings(draft, periodId, now = Date.now()) {
 
 const VP_REMIND_DAYS = 3;
 const when = (ms) => new Date(ms).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/**
+ * Is any part of runDailyAutomation due now? Reads only, so the server copies the database for the daily work only
+ * when there is some (at university size the copy alone takes over a second). It says yes whenever
+ * runDailyAutomation would do something; keep the two together.
+ */
+export function dailyWorkDue(db, now = Date.now()) {
+  const day = localDay(new Date(now));
+  for (const p of db.periods) {
+    if (p.status !== 'open' || notStarted(p, day)) continue;
+    if (deadlinePassed(p, now)) { if (!p.auto?.closeNotice || now >= closesAt(p)) return true; continue; }
+    if (p.auto?.synced !== day || p.lastForecast !== day) return true;
+    const daysLeft = Math.round((new Date(p.deadline + 'T00:00:00') - new Date(day + 'T00:00:00')) / 86400000);
+    if (p.lastAuto !== day && daysLeft <= REMIND_DAYS) return true;
+  }
+  for (const p of db.periods) {
+    if (p.releaseStage !== 'dir' || !p.auto?.sentAt) continue;
+    if (now - Date.parse(p.auto.vpReminded || p.auto.sentAt) >= VP_REMIND_DAYS * 86400000 && pendingApprovals(db, p).length) return true;
+  }
+  const keys = indexed(db.notifications, 'key', (l) => new Set(l.map((n) => n.key)));
+  return (db.plans || []).some((plan) => plan.status === 'open' && (Date.parse(plan.reviewBy + 'T00:00:00') - now) / 86400000 <= 7 && !keys.has(`dpr|${plan.id}|${plan.reviewBy}`));
+}
 /**
  * Everything evalU does by itself. Runs every few minutes on the server; each part happens once a day (or once).
  * Returns the number of things done (0 = nothing to save).

@@ -160,7 +160,7 @@ export default function Analytics() {
   const text = (id) => db.criteria.find((c) => c.id === id)?.text || id;
 
   // trend (with earlier records imported by HR, FR21)
-  const userDept = (id) => db.users.find((u) => u.id === id)?.dept;
+  const userDept = (id) => userById(db, id)?.dept;
   const earlierRows = db.pastResults.filter((r) => dept === 'ALL' || userDept(r.userId) === dept);
   const earlierLabels = [...new Set(earlierRows.map((r) => r.periodLabel))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const topNow = finalMax(currentPolicy(db)); // periods with another final scale are put on today's
@@ -181,7 +181,7 @@ export default function Analytics() {
 
   // participation per department
   const participation = depts.map((d) => {
-    const st = db.sections.filter((s) => personIn(db, pid, db.users.find((u) => u.id === s.facultyId)).dept === d.id)
+    const st = db.sections.filter((s) => personIn(db, pid, userById(db, s.facultyId)).dept === d.id)
       .flatMap((s) => sectionStatsByRole(db, pid, s.id)).filter((s) => s.required);
     const enrolled = st.reduce((a, s) => a + s.required, 0), answered = st.reduce((a, s) => a + s.responded, 0);
     return { department: short(d.name), classes: st.length, counted: st.filter((s) => s.valid).length, excluded: st.filter((s) => !s.valid).length, enrolled, answered, rate: enrolled ? answered / enrolled : null };
@@ -408,7 +408,7 @@ function Sureness({ db, pid, now, dept }) {
   const byForm = new Map();
   for (const t of db.tasks) {
     if (t.periodId !== pid || !t.response || t.response.redacted || !t.response.instrumentId) continue;
-    if (dept !== 'ALL' && db.users.find((u) => u.id === t.targetId)?.dept !== dept) continue;
+    if (dept !== 'ALL' && userById(db, t.targetId)?.dept !== dept) continue;
     (byForm.get(t.response.instrumentId) || byForm.set(t.response.instrumentId, []).get(t.response.instrumentId)).push(t.response.answers);
   }
   const forms = [...byForm.entries()].map(([id, answers]) => {

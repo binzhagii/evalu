@@ -15,7 +15,7 @@ import { ensureSeeded } from './seed.js';
 import { handleAuthRoute, currentUser, sessionHash, IDLE_TEXT } from './auth.js';
 import { rateLimited, sameOrigin } from './guard.js';
 import { actions, describeAction } from './actions.js';
-import { runDailyAutomation, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
+import { runDailyAutomation, dailyWorkDue, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
 import { viewFor } from './view.js';
 import { queueNotifications, queueAccounts, clearOutbox, startMailer } from './mail.js';
 import { send, readJson, HttpError } from './http.js';
@@ -79,6 +79,7 @@ const stillFirstPassword = (id) => !!getDb().users.find((u) => u.id === id)?.mus
 function dailyAutomation() {
   return oneAtATime(() => {
     automationDue = false; lastAutomation = Date.now();
+    if (!dailyWorkDue(getDb())) return; // nothing due today: no copy of the database (QA-04)
     const before = new Set(getDb().notifications.map((n) => n.id));
     const draft = structuredClone(getDb());
     const open = new Set(draft.periods.filter((p) => p.status === 'open').map((p) => p.id));

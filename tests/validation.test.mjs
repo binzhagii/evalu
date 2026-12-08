@@ -1851,6 +1851,45 @@ try {
     const signInOtherSite = (await raw('/api/auth/login', { method: 'POST', headers: { Origin: 'https://evil.example' }, body: { username: 'hr', password: 'demo1234' } })).status;
     return { idle: r1.status, idleMessage: /30 minutes without activity/.test(r1.data.error || ''), checkIsNotActivity, activityKeeps, rate, retryAfter: Number(last.headers['retry-after']) > 0, otherAccount, otherSite, ownPage, crossSite, signInOtherSite };
   });
+
+  /* ---------------- Part N: speed at university size (look-ups instead of reading every evaluation) ---------------- */
+  await tc('TC-190', 'Speed: look-ups give the same results', 'Look-ups built, then an answer saved into one evaluation; every result computed with look-ups and on a fresh copy; the same notification twice, and once after one was added by hand; the daily work due, done, and due again the next day', { draftSeen: true, sameResults: true, sameViews: true, notify: [true, false, false, true], due: [true, false, true] }, async () => {
+    const live = getDb();
+    // an evaluation somebody can still answer: its look-ups are built (computeTarget, the evaluator's data), then a draft is saved
+    const open = new Set(live.periods.filter((p) => p.status === 'open' && !L.notStarted(p) && !L.deadlinePassed(p)).map((p) => p.id));
+    const t = live.tasks.find((x) => open.has(x.periodId) && !x.response && live.users.find((u) => u.id === x.evaluatorId)?.active !== false);
+    let draftSeen = false;
+    if (t) {
+      const who = live.users.find((u) => u.id === t.evaluatorId);
+      L.computeTarget(live, t.periodId, t.targetId); L.tasksBy(live, who.id);
+      const c = await login(who.username);
+      const ins = L.formForTask(live, t);
+      const answers = { [ins.items[0].criterionId]: 2 };
+      await act(c, 'saveDraft', { taskId: t.id, answers });
+      const mine = (await call('/api/data', { cookie: c })).data.tasks.find((x) => x.id === t.id);
+      draftSeen = JSON.stringify(mine?.draft?.answers) === JSON.stringify(answers) && L.tasksBy(getDb(), who.id).find((x) => x.id === t.id)?.draft != null;
+    }
+    // results with the look-ups of the live data and on a fresh copy (no look-up built yet)
+    const now = getDb(), copy = structuredClone(now);
+    const sameResults = now.periods.every((p) => JSON.stringify(L.computeAll(now, p.id)) === JSON.stringify(L.computeAll(copy, p.id))
+      && JSON.stringify(now.sections.map((s) => L.sectionStatsByRole(now, p.id, s.id))) === JSON.stringify(copy.sections.map((s) => L.sectionStatsByRole(copy, p.id, s.id))));
+    const { viewFor } = await import('../server/view.js');
+    const sameViews = ['hr', 'vp', 'dean_a', 'chair_a', 'fac_a1', 'st_a01', 'st_b03'].every((u) => { const user = now.users.find((x) => x.username === u); return !user || JSON.stringify(viewFor(now, user)) === JSON.stringify(viewFor(copy, user)); });
+    // notifications: the same key is sent once, also when one was added without notify
+    const d = structuredClone(now);
+    const n1 = L.notify(d, { key: 'tc190|a', userId: 'hr', kind: 'reminder', text: 'a' });
+    const n2 = L.notify(d, { key: 'tc190|a', userId: 'hr', kind: 'reminder', text: 'a' });
+    d.notifications.push({ id: 'n_tc190', key: 'tc190|b', userId: 'hr', kind: 'reminder', at: new Date().toISOString(), read: false, text: 'b' });
+    const n3 = L.notify(d, { key: 'tc190|b', userId: 'hr', kind: 'reminder', text: 'b' });
+    const n4 = L.notify(d, { key: 'tc190|c', userId: 'hr', kind: 'reminder', text: 'c' });
+    // the daily work: due when not done today; not due once done (the server then copies nothing); due again tomorrow
+    const w = structuredClone(now), at = Date.now();
+    for (const p of w.periods) if (p.status === 'open') { p.status = 'open'; if (p.auto) delete p.auto.synced; delete p.lastForecast; }
+    if (!w.periods.some((p) => p.status === 'open' && !L.notStarted(p) && !L.deadlinePassed(p, at))) { const p = w.periods.find((x) => x.status === 'open') || w.periods[0]; Object.assign(p, { status: 'open', startDate: L.localDay(new Date(at - 86400000)), deadline: L.localDay(new Date(at + 30 * 86400000)) }); }
+    const dueBefore = L.dailyWorkDue(w, at);
+    L.runDailyAutomation(w, at);
+    return { draftSeen, sameResults, sameViews, notify: [n1, n2, n3, n4], due: [dueBefore, L.dailyWorkDue(w, at), L.dailyWorkDue(w, at + 86400000)] };
+  });
 } finally {
   server.close();
 }
@@ -1867,7 +1906,7 @@ const md = [
   '',
   'Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.',
   'Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;',
-  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
+  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part N speed at university size (look-ups give the same results); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
   '',
   '| ID | Requirement | Scenario | Expected | Actual | Result |',
   '|---|---|---|---|---|---|',

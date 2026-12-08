@@ -1,7 +1,7 @@
 // What each signed-in user is allowed to see (FR2, NFR5, NFR6).
 // The browser gets a copy of the data with the same shape as before, but with
 // everything the user may not see removed. The pages then work as they did.
-import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask } from '../src/lib/logic.js';
+import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask, tasksOf, tasksBy } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
 import { targetType, targetTypesOf } from '../src/lib/logic.js';
 
@@ -20,16 +20,16 @@ export function viewFor(db, user) {
   const withComment = (r, allowed) => ({ ...r, comment: allowed && r.comment ? decryptText(r.comment) : null });
   // Students' comments are shown word for word. A period evaluated under the earlier rule (comments only when at least
   // N students of that teacher answered) keeps it (commentMinimum).
-  const stAnswered = new Map();
-  for (const t of db.tasks) if (t.group === 'ST' && t.response) {
-    const tt = t.targetType || targetType(db, people.get(t.targetId));
+  const typeOf = (t) => t.targetType || targetType(db, people.get(t.targetId));
+  const stAnswered = new Map(); // `${period}|${person}|${category}` -> students who answered (counted when first needed)
+  const answeredBy = (t, tt) => {
     const k = `${t.periodId}|${t.targetId}|${tt}`;
-    stAnswered.set(k, (stAnswered.get(k) || 0) + 1);
-  }
+    if (!stAnswered.has(k)) stAnswered.set(k, tasksOf(db, t.periodId, 'targetId', t.targetId).filter((x) => x.group === 'ST' && x.response && typeOf(x) === tt).length);
+    return stAnswered.get(k);
+  };
   const shown = (t, r) => {
     if (t.group !== 'ST') return r;
-    const tt = t.targetType || targetType(db, people.get(t.targetId));
-    const enough = (stAnswered.get(`${t.periodId}|${t.targetId}|${tt}`) || 0) >= commentMinimum(period.get(t.periodId));
+    const enough = answeredBy(t, typeOf(t)) >= commentMinimum(period.get(t.periodId));
     return { ...r, submittedAt: null, comment: enough ? r.comment : null, commentHidden: !enough && !!r.comment };
   };
 
@@ -38,7 +38,18 @@ export function viewFor(db, user) {
   // can't be matched with who was signed in.
   const tasks = [], others = [];
   const show = (t, response) => others.push({ id: opaqueId(t.id), periodId: t.periodId, evaluatorId: null, targetId: t.targetId, targetType: t.targetType || targetType(db, people.get(t.targetId)), group: t.group, sectionId: t.sectionId, draft: null, response: response && response !== COUNT_ONLY ? { ...response, submittedAt: null } : response });
+  // QA-04: someone who is not HR, a VP or a dean/principal can only get their own evaluations, the ones about them and
+  // the counts of their classes, so only those are checked (looked up, not found by reading every evaluation)
+  let mine = null;
+  if (!isHR && user.role !== 'DIR' && !isResultHead(user)) {
+    mine = new Set(tasksBy(db, user.id));
+    for (const p of db.periods) {
+      for (const t of tasksOf(db, p.id, 'targetId', user.id)) mine.add(t);
+      if (p.status === 'open') for (const id of [...myClasses, ...deptClasses]) for (const t of tasksOf(db, p.id, 'sectionId', id)) mine.add(t);
+    }
+  }
   for (const t of db.tasks) {
+    if (mine && !mine.has(t)) continue;
     const p = period.get(t.periodId);
     const target = people.get(t.targetId);
     if (t.evaluatorId === user.id) {
