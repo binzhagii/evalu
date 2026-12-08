@@ -12,7 +12,8 @@
 // Used by the Vite dev server (vite.config.js) and the production server (server/index.js).
 import { getDb, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
 import { ensureSeeded } from './seed.js';
-import { handleAuthRoute, currentUser, sessionHash } from './auth.js';
+import { handleAuthRoute, currentUser, sessionHash, IDLE_TEXT } from './auth.js';
+import { rateLimited, sameOrigin } from './guard.js';
 import { actions, describeAction } from './actions.js';
 import { runDailyAutomation, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
 import { viewFor } from './view.js';
@@ -136,10 +137,14 @@ export async function handleApi(req, res) {
     if (req.method === 'POST' && !(req.headers['content-type'] || '').startsWith('application/json')) {
       throw new HttpError(415, 'Requests must be JSON.');
     }
+    // a change must come from evalU's own page (a second lock next to the SameSite cookie)
+    if (req.method === 'POST' && !sameOrigin(req)) throw new HttpError(403, 'This request did not come from evalU. Open evalU and try again.');
     if (await handleAuthRoute(req, res, route)) return true;
 
     user = currentUser(req);
-    if (!user) throw new HttpError(401, 'Your session has ended. Please sign in again.');
+    if (!user) throw new HttpError(401, req.signedOutIdle ? IDLE_TEXT() : 'Your session has ended. Please sign in again.');
+    const wait = rateLimited(user.id);
+    if (wait) throw new HttpError(429, `Too many requests in a short time. Wait ${wait} second${wait > 1 ? 's' : ''}, then try again.`, { 'Retry-After': String(wait) });
     // A temporary password must be replaced before anything else can be done.
     if (user.mustChangePassword && route !== 'POST /api/actions/changePassword') {
       throw new HttpError(403, 'Please choose a new password first.');
@@ -183,7 +188,7 @@ export async function handleApi(req, res) {
 
     throw new HttpError(404, 'Not found.');
   } catch (e) {
-    if (e instanceof HttpError) send(res, e.status, { error: e.message });
+    if (e instanceof HttpError) send(res, e.status, { error: e.message }, e.headers);
     else { logError('server', e); send(res, 500, { error: 'Server error. Please try again.' }); }
     return true;
   }

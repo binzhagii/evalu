@@ -3,7 +3,7 @@
 // everything the user may not see removed. The pages then work as they did.
 import { canSeeAll, canSeeOwn, canSeeDept, canSeeComments, isResultHead, personIn, commentMinimum, formForTask } from '../src/lib/logic.js';
 import { decryptText, opaqueId } from './secrets.js';
-import { targetType } from '../src/lib/logic.js';
+import { targetType, targetTypesOf } from '../src/lib/logic.js';
 
 // For progress tables we only reveal THAT a student responded, not their answers.
 // (sectionStats() only needs to know a response exists to count it.)
@@ -98,7 +98,7 @@ export function viewFor(db, user) {
     criteria = db.criteria.filter((c) => asked.has(c.id));
   }
 
-  return {
+  const view = {
     version: db.version,
     departments: db.departments,
     // never the password hash; HR also gets the account details it manages
@@ -128,5 +128,77 @@ export function viewFor(db, user) {
     plans,
     pastResults,
     notifications: db.notifications.filter((n) => n.userId === user.id),
+  };
+  return all ? view : forPerson(db, user, view);
+}
+
+// What a period carries for the people who are not HR or a VP. A fixed list (an allow-list): a field added to periods
+// later stays with HR and the VPs until it is put here. Not sent: the VPs' approvals and return reasons, the forecast and
+// the daily work's notes.
+const PERIOD_FIELDS = ['id', 'name', 'startDate', 'deadline', 'status', 'releaseStage', 'thresholdChecked', 'depts', 'tools', 'people', 'policy', 'openedAt', 'participationRule'];
+const FORMULA_FIELDS = ['id', 'key', 'targetType', 'dept', 'version', 'status', 'config'];
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+
+/**
+ * Students, teachers, staff and the heads of departments: only what their own pages use. The categories kept are
+ * theirs and those of the people whose evaluations they receive; a student computes no rating, so gets no scoring.
+ */
+function forPerson(db, user, v) {
+  const student = user.role === 'ST';
+  const types = new Set();
+  if (!student) {
+    for (const t of targetTypesOf(db, user)) types.add(t);
+    for (const t of v.tasks) if (t.targetType) types.add(t.targetType);
+    for (const u of v.users) for (const t of targetTypesOf(db, u)) types.add(t);
+    for (const p of v.periods) for (const x of Object.values(p.people || {})) if (x?.type) types.add(x.type);
+  }
+  const keep = (key) => types.has(String(key).split('|')[0]); // a formula key is "category" or "category|department"
+  const onlyKept = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => keep(k)));
+
+  const periods = v.periods.map((p) => ({
+    ...pick(p, PERIOD_FIELDS),
+    ...(p.finished && { finished: { at: p.finished.at } }),
+    ...(p.auto?.closeNotice && { auto: { closeNotice: p.auto.closeNotice } }), // when it closes by itself
+    ...(p.rules && { rules: onlyKept(p.rules) }),
+    ...(p.formulas && { formulas: onlyKept(p.formulas) }),
+  }));
+  const formulas = v.formulas.filter((f) => f.status === 'active' && types.has(f.targetType)).map((f) => pick(f, FORMULA_FIELDS));
+  const rules = onlyKept(v.rules);
+  const last = v.policies.at(-1);
+  const policies = last ? [{ version: last.version, policy: last.policy }] : []; // the rules in force, without who changed them and why
+
+  // the tools of the evaluations this person answers or receives, and their questions
+  const need = new Set();
+  for (const t of v.tasks) {
+    const id = t.response?.instrumentId || formForTask(db, t)?.id; // the version answered, else the one in use
+    if (id) need.add(id);
+  }
+  const instruments = v.instruments.filter((i) => need.has(i.id));
+  const asked = new Set(instruments.flatMap((i) => i.items.map((it) => it.criterionId)));
+  for (const t of v.tasks) for (const c of Object.keys(t.response?.answers || {})) asked.add(c);
+  const criteria = v.criteria.filter((c) => asked.has(c.id));
+
+  // only the names that appear on their pages
+  const groups = new Set(v.tasks.map((t) => t.group));
+  const addFormula = (f) => { for (const c of f?.config?.components || f?.components || []) groups.add(c.group); };
+  formulas.forEach(addFormula);
+  for (const p of periods) { Object.values(p.formulas || {}).forEach(addFormula); for (const r of Object.values(p.rules || {})) Object.keys(r || {}).forEach((g) => groups.add(g)); }
+  for (const r of Object.values(rules)) Object.keys(r || {}).forEach((g) => groups.add(g));
+  for (const i of instruments) groups.add(i.group);
+  const categories = new Set([...types, ...v.tasks.map((t) => t.targetType), ...instruments.map((i) => i.targetType)]);
+  const depts = new Set([user.dept, ...v.users.map((u) => u.dept), ...v.sections.map((s) => s.dept), ...instruments.map((i) => i.dept)]);
+  for (const p of periods) for (const x of Object.values(p.people || {})) depts.add(x?.dept);
+
+  return {
+    ...v,
+    departments: v.departments.filter((d) => depts.has(d.id)),
+    evaluatorGroups: v.evaluatorGroups.filter((g) => groups.has(g.id)),
+    evaluateeRoles: v.evaluateeRoles.filter((r) => categories.has(r.id)),
+    criteria,
+    instruments,
+    rules,
+    periods,
+    policies,
+    formulas,
   };
 }

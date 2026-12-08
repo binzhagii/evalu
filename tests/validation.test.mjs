@@ -13,6 +13,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-validation-'));
 process.env.EVALU_DATA_DIR = dir;
 process.env.EVALU_DEMO = '1'; // the tests use the sample data (demo mode)
 process.env.EVALU_NO_LOG = '1';
+process.env.EVALU_RATE_LIMIT = '100000'; // the tests send far more requests a minute than a person; TC-189 checks the real limit
 const L = await import('../src/lib/logic.js');
 const { handleApi } = await import('../server/api.js');
 const { sql } = await import('../server/db.js');
@@ -1714,6 +1715,142 @@ try {
     const legacy = L.shownToolStatus(x.db, x.db.instruments.find((i) => i.id === c.id));
     return { brandNew, inOpen, legacy, draft };
   });
+  /* ---------------- Part M: API security (SQL injection, tampering, what each role receives, idle, rate, origin) ---------------- */
+  const { getDb } = await import('../server/db.js');
+  const { ageSession } = await import('../server/auth.js');
+  const { LIMITS } = await import('../server/config.js');
+  const { resetRateLimits } = await import('../server/guard.js');
+  // a request with any headers and any method (fetch would tidy up some of them)
+  const raw = (p, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve) => {
+    const r = http.request({ host: 'localhost', port: server.address().port, path: p, method, headers: { ...(body && { 'Content-Type': 'application/json' }), ...headers } }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => { let data = {}; try { data = JSON.parse(d); } catch { /* not JSON */ } resolve({ status: res.statusCode, data, headers: res.headers }); }); });
+    r.on('error', (e) => resolve({ status: 0, data: { error: e.code } }));
+    if (body) r.write(JSON.stringify(body));
+    r.end();
+  });
+  const count = (t) => sql.prepare(`SELECT count(*) n FROM ${t}`).get().n;
+
+  await tc('TC-185', 'Security: SQL injection', 'Sign in with \' OR \'1\'=\'1\' --, hr\'--, admin\'; DROP TABLE users; --; HR creates an account named Robert\'); DROP TABLE users;--; renames a department to \'); DELETE FROM responses; --; a class list with SQL in its cells (preview)', { signIn: [401, 401, 401], account: 200, nameKept: true, usersPlusOne: true, deptKept: true, classList: 200, nothingDeleted: true }, async () => {
+    const before = { users: count('users'), tasks: count('tasks'), responses: count('responses'), sections: count('sections') };
+    const signIn = [];
+    for (const u of ["' OR '1'='1' --", "hr'--", "admin'; DROP TABLE users; --"]) signIn.push((await call('/api/auth/login', { body: { username: u, password: "' OR '1'='1" } })).status);
+    const evil = "Robert'); DROP TABLE users;--";
+    const a = await act(hr, 'createUser', { name: evil, username: 'robert_t', email: 'robert_t@ubaguio.edu', role: 'TP', position: 'faculty', dept: 'A' });
+    const nameKept = sql.prepare('SELECT name FROM users WHERE username = ?').get('robert_t')?.name === evil;
+    const note = "'); DELETE FROM responses; --", dept = sql.prepare("SELECT id, name FROM departments WHERE id = 'A'").get();
+    await act(hr, 'updateDepartment', { deptId: dept.id, name: note });
+    const deptKept = sql.prepare('SELECT name FROM departments WHERE id = ?').get(dept.id).name === note;
+    await act(hr, 'updateDepartment', { deptId: dept.id, name: dept.name });
+    const csv = "section code,subject,teacher name,teacher email,student ID,student name,student UB email\nX'; DROP TABLE sections;--,Sub' OR 1=1,T,fac_a1@ubaguio.edu,20269999,\"Ann'); DELETE FROM tasks;--\",20269999@s.ubaguio.edu";
+    const hrData = (await call('/api/data', { cookie: hr })).data;
+    const classList = (await act(hr, 'importClassList', { csv, dept: 'A', term: hrData.periods.find((p) => p.status === 'open')?.term, preview: true })).status;
+    const after = { users: count('users'), tasks: count('tasks'), responses: count('responses'), sections: count('sections') };
+    return { signIn, account: a.status, nameKept, usersPlusOne: after.users === before.users + 1, deptKept, classList, nothingDeleted: after.tasks >= before.tasks && after.responses === before.responses && after.sections === before.sections };
+  });
+
+  await tc('TC-186', 'Security: tampered ids and roles', 'A student submits / saves another student\'s evaluation; marks another person\'s notification; sends an HR action with role "HR" in it; approves results; sends {"$ne": null} as an id; action names constructor, toString, hasOwnProperty, __proto__; a dean plans for another department\'s teacher; a teacher for a colleague; a changed cookie', { submit: 403, draft: 403, notification: 404, roleInBody: 403, approve: 403, objectId: 'refused', names: [404, 404, 404, 404], deanOtherDept: 403, colleague: 403, cookie: 401, answerUnchanged: true }, async () => {
+    const studentId = sql.prepare("SELECT id FROM users WHERE username = 'st_a10'").get().id;
+    const other = sql.prepare("SELECT id FROM tasks WHERE evaluator_id <> ? AND evaluator_group = 'ST' ORDER BY id LIMIT 1").get(studentId);
+    const answer = () => JSON.stringify(sql.prepare('SELECT * FROM responses WHERE task_id = ?').get(other.id) || null);
+    const answerBefore = answer();
+    const submit = (await act(student, 'submitEvaluation', { taskId: other.id, answers: {} })).status;
+    const draft = (await act(student, 'saveDraft', { taskId: other.id, answers: {} })).status;
+    const n = sql.prepare('SELECT id FROM notifications WHERE user_id <> ? LIMIT 1').get(studentId);
+    const notification = (await act(student, 'markNotificationRead', { id: n?.id || 'none' })).status;
+    const roleInBody = (await act(student, 'createPeriod', { name: 'X', deadline: '2030-01-01', role: 'HR', user: { role: 'HR' } })).status;
+    const closed = sql.prepare("SELECT id FROM periods WHERE status = 'closed' AND release_stage = 'faculty' LIMIT 1").get()?.id;
+    const approve = (await act(student, 'approveRelease', { periodId: closed })).status;
+    const obj = (await act(student, 'submitEvaluation', { taskId: { $ne: null }, answers: { $gt: 0 } })).status;
+    const names = [];
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) names.push((await act(hr, name, {})).status);
+    const dean = await login('dean_a');
+    const facB = sql.prepare("SELECT id FROM users WHERE role = 'TP' AND position = 'faculty' AND dept = 'B' LIMIT 1").get().id;
+    const deanOtherDept = (await act(dean, 'createPlan', { targetId: facB, periodId: closed, areas: ['x'], actions: 'x', reviewBy: '2030-01-01' })).status;
+    const colleague = (await act(fac, 'createPlan', { targetId: sql.prepare("SELECT id FROM users WHERE username = 'fac_a2'").get().id, periodId: closed, areas: ['x'], actions: 'x', reviewBy: '2030-01-01' })).status;
+    const cookie = (await call('/api/data', { cookie: student.replace(/=.*/, '=' + 'a'.repeat(43)) })).status;
+    return { submit, draft, notification, roleInBody, approve, objectId: obj >= 400 && obj < 500 ? 'refused' : `HTTP ${obj}`, names, deanOtherDept, colleague, cookie, answerUnchanged: answer() === answerBefore };
+  });
+
+  await tc('TC-187', 'Security: tampered addresses and file paths', 'A student adds ?userId=hr&role=HR to the data address; addresses that are not evalU\'s (/api/users, GET on an action, ../ in an action); the app files server asked for ../secret.txt, %2e%2e/secret.txt, ..\\secret.txt, /.env', { sameData: true, noHrParts: true, notFound: [404, 404, 404], files: 'no file' }, async () => {
+    const plain = (await call('/api/data', { cookie: student })).data;
+    const tampered = (await call('/api/data?userId=hr&role=HR&periodId=all', { cookie: student })).data;
+    const notFound = [(await raw('/api/users', { headers: { cookie: student } })).status, (await raw('/api/actions/createPeriod', { headers: { cookie: hr } })).status, (await raw('/api/actions/..%2Fdata', { method: 'POST', headers: { cookie: hr }, body: {} })).status];
+    const { staticFiles } = await import('../server/static.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evalu-files-')), dist = path.join(root, 'dist');
+    fs.mkdirSync(dist); fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><div id="root"></div>'); fs.writeFileSync(path.join(root, 'secret.txt'), 'TOP SECRET'); fs.writeFileSync(path.join(root, '.env'), 'TOP SECRET');
+    const serve = staticFiles(dist);
+    const s = http.createServer((req, res) => { try { serve(req, res); } catch (e) { res.writeHead(599); res.end(String(e)); } });
+    await new Promise((r) => s.listen(0, r));
+    const get = (p) => new Promise((resolve) => { http.get({ host: 'localhost', port: s.address().port, path: p }, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve(d)); }).on('error', () => resolve('')); });
+    const texts = [];
+    for (const p of ['/../secret.txt', '/%2e%2e/secret.txt', '/..%5csecret.txt', '/..%2f..%2fsecret.txt', '/.env', '/../.env']) texts.push(await get(p));
+    s.close();
+    const strip = (d) => JSON.stringify(d.tasks.map((t) => t.id).sort());
+    return { sameData: strip(plain) === strip(tampered) && plain.users.length === tampered.users.length, noHrParts: !['assignments', 'accessRoles', 'settings'].some((k) => k in tampered) && tampered.results.length === 0, notFound, files: texts.some((t) => t.includes('TOP SECRET')) ? 'LEAKED' : 'no file' };
+  });
+
+  await tc('TC-188', 'Security: only what each role needs', 'A period a VP returned with a reason; a field added to periods later; then the data of a student, a teacher and a dean: period fields outside the list, the reason, approvals, who changed the rules, formula drafts, tools and departments; the teacher\'s and the dean\'s ratings computed from what they receive', { student: { extraFields: [], reason: false, newField: false, rulesBy: false, drafts: 0, scoring: 0 }, teacher: { extraFields: [], reason: false, newField: false, rulesBy: false, drafts: 0, fewerTools: true, sameRating: true }, dean: { extraFields: [], reason: false, newField: false, rulesBy: false, drafts: 0, fewerTools: true, sameRating: true }, hrAndVp: { reason: true } }, async () => {
+    const vpReason = 'Faculty A1 scores look too high: please check';
+    const live = getDb(), p0 = live.periods[0], keepRejections = p0.rejections;
+    p0.rejections = [...(p0.rejections || []), { userId: 'vp', name: 'Vice President', reason: vpReason, at: new Date().toISOString() }]; // as a VP returned it
+    p0.laterField = 'not for everyone'; // as if a field were added to periods later
+    const allowed = new Set(['id', 'name', 'startDate', 'deadline', 'status', 'releaseStage', 'thresholdChecked', 'depts', 'tools', 'people', 'policy', 'openedAt', 'participationRule', 'finished', 'auto', 'rules', 'formulas']);
+    const hrData = (await call('/api/data', { cookie: hr })).data;
+    const facId = sql.prepare("SELECT id FROM users WHERE username = 'fac_a1'").get().id;
+    const released = hrData.periods.filter((p) => p.status === 'closed' && p.releaseStage === 'faculty').map((p) => p.id);
+    const rating = (d) => released.map((pid) => L.computeTarget(d, pid, facId).final);
+    const look = async (cookie) => {
+      const d = (await call('/api/data', { cookie })).data, text = JSON.stringify(d);
+      return {
+        d,
+        extraFields: [...new Set(d.periods.flatMap((p) => Object.keys(p)).filter((k) => !allowed.has(k)))],
+        reason: text.includes(vpReason), newField: text.includes('not for everyone'),
+        rulesBy: d.policies.some((p) => 'byName' in p || 'reason' in p) || d.periods.some((p) => 'approvals' in p || 'rejections' in p),
+        drafts: d.formulas.filter((f) => f.status !== 'active' || 'meta' in f).length,
+      };
+    };
+    const st = await look(student), te = await look(fac), de = await look(await login('dean_a'));
+    const vpText = JSON.stringify((await call('/api/data', { cookie: vp })).data);
+    delete p0.laterField; p0.rejections = keepRejections;
+    const pick = ({ d, ...rest }) => rest; // eslint-disable-line no-unused-vars
+    return {
+      student: { ...pick(st), scoring: Object.keys(st.d.rules).length + st.d.formulas.length },
+      teacher: { ...pick(te), fewerTools: te.d.instruments.length < hrData.instruments.length && te.d.departments.length <= hrData.departments.length, sameRating: JSON.stringify(rating(te.d)) === JSON.stringify(rating(hrData)) && rating(hrData).some((x) => x != null) },
+      dean: { ...pick(de), fewerTools: de.d.instruments.length < hrData.instruments.length, sameRating: JSON.stringify(rating(de.d)) === JSON.stringify(rating(hrData)) },
+      hrAndVp: { reason: JSON.stringify(hrData).includes(vpReason) && vpText.includes(vpReason) },
+    };
+  });
+
+  await tc('TC-189', 'Security: idle sign-out, rate limit, origin', 'A session unused for 31 minutes; the browser\'s idle check after 20 + 11 minutes; activity after 20 minutes, then 20 more; 6 requests when 5 a minute are allowed, and another account meanwhile; a change sent from another site, from evalU\'s own page, and with Sec-Fetch-Site cross-site; a sign-in from another site', { idle: 401, idleMessage: true, checkIsNotActivity: 401, activityKeeps: 200, rate: [200, 200, 200, 200, 200, 429], retryAfter: true, otherAccount: 200, otherSite: 403, ownPage: 200, crossSite: 403, signInOtherSite: 403 }, async () => {
+    const asReq = (cookie) => ({ headers: { cookie } });
+    const a = await login('fac_a2');
+    ageSession(asReq(a), 31);
+    const r1 = await raw('/api/data', { headers: { cookie: a } });
+    const b = await login('fac_a2');
+    ageSession(asReq(b), 20);
+    await raw('/api/auth/me', { headers: { cookie: b, 'X-Evalu-Check': 'idle' } }); // only looks
+    ageSession(asReq(b), 11);
+    const checkIsNotActivity = (await raw('/api/auth/me', { headers: { cookie: b, 'X-Evalu-Check': 'idle' } })).status;
+    const c = await login('fac_a2');
+    ageSession(asReq(c), 20);
+    await raw('/api/data', { headers: { cookie: c } }); // used
+    ageSession(asReq(c), 20);
+    const activityKeeps = (await raw('/api/data', { headers: { cookie: c } })).status;
+
+    const keep = LIMITS.requestsPerMinute;
+    resetRateLimits(); LIMITS.requestsPerMinute = 5;
+    const rate = []; let last;
+    for (let i = 0; i < 6; i++) { last = await raw('/api/data', { headers: { cookie: c } }); rate.push(last.status); }
+    const otherAccount = (await raw('/api/data', { headers: { cookie: hr } })).status;
+    LIMITS.requestsPerMinute = keep; resetRateLimits();
+
+    const host = `localhost:${server.address().port}`;
+    const send = (headers) => raw('/api/actions/markNotificationsRead', { method: 'POST', headers: { cookie: hr, ...headers }, body: {} });
+    const otherSite = (await send({ Origin: 'https://evil.example' })).status;
+    const ownPage = (await send({ Origin: `http://${host}` })).status;
+    const crossSite = (await send({ 'Sec-Fetch-Site': 'cross-site' })).status;
+    const signInOtherSite = (await raw('/api/auth/login', { method: 'POST', headers: { Origin: 'https://evil.example' }, body: { username: 'hr', password: 'demo1234' } })).status;
+    return { idle: r1.status, idleMessage: /30 minutes without activity/.test(r1.data.error || ''), checkIsNotActivity, activityKeeps, rate, retryAfter: Number(last.headers['retry-after']) > 0, otherAccount, otherSite, ownPage, crossSite, signInOtherSite };
+  });
 } finally {
   server.close();
 }
@@ -1730,7 +1867,7 @@ const md = [
   '',
   'Each case runs automatically (`npm run test:validation`). "Actual" is measured during this run, not written by hand.',
   'Part A checks the computation rules on controlled data; Part B runs the real server, database and access control;',
-  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
+  'Part C checks the formula engine and its approval and versions; Part D the comment analysis; Part E the computation modules (plug-ins), the effective period and the reproducibility of stored results; Part F HR-configurable evaluator groups and access control; Part H evaluation tool drafts and checks, and adding an evaluator group; Part I semesters, notifications and the process steps; Part J released results, participation rule, evaluator groups and departments; Part K classes per semester and what the period does by itself; Part L the period batch, what each rating means and the status HR sees; Part M API security (SQL injection, tampered ids and addresses, what each role receives, idle sign-out, rate limit, origin); Part G the margin of error, form reliability, participation forecast, development follow-up and the fixes from the 20 Nov 2026 test.',
   '',
   '| ID | Requirement | Scenario | Expected | Actual | Result |',
   '|---|---|---|---|---|---|',

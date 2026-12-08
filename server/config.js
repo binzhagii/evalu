@@ -16,3 +16,16 @@ export const TRUST_PROXY = process.env.EVALU_TRUST_PROXY === '1';
 // Automatic copies of the database and the key. Point this at another disk when you can.
 export const BACKUP_DIR = process.env.EVALU_BACKUP_DIR || path.join(DATA_DIR, 'backups');
 export const LOG_DIR = process.env.EVALU_LOG_DIR || path.join(DATA_DIR, 'logs');
+
+// Security limits. Changeable for a test run; the defaults are for real use.
+export const LIMITS = {
+  // a signed-in account may send this many requests a minute; more gets "wait a moment" (429).
+  // Normal use stays under 60 (a form saves itself 2.5 seconds after a change).
+  requestsPerMinute: Number(process.env.EVALU_RATE_LIMIT) || 300,
+  // signed out after this many minutes without activity (the 8-hour limit stays)
+  idleMinutes: Number(process.env.EVALU_IDLE_MINUTES) || 30,
+};
+
+// The addresses evalU is opened at, when they differ from the server's own (for example behind a proxy that changes
+// the Host header): comma-separated, e.g. EVALU_ORIGIN=https://evalu.ubaguio.edu
+export const EXTRA_ORIGINS = (process.env.EVALU_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);

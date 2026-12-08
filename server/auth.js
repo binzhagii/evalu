@@ -6,7 +6,7 @@ import { DEMO_PASSWORD } from '../src/lib/seed.js';
 import { findUserByUsername, findUserByEmail, addAudit, findUserById, createSession, findSession, deleteSession, deleteExpiredSessions, getDb, save } from './db.js';
 import { verifyPassword, hashPassword, sha256 } from './secrets.js';
 import { send, readJson, parseCookies } from './http.js';
-import { DEMO, TRUST_PROXY } from './config.js';
+import { DEMO, TRUST_PROXY, LIMITS } from './config.js';
 import { oneAtATime } from './queue.js';
 
 const COOKIE = 'evalu_sid';
@@ -29,16 +29,31 @@ export function sessionHash(req) {
   return token ? sha256(token) : '';
 }
 
-/** The signed-in user for this request, or null. */
-export function currentUser(req) {
+// When each session was last used (kept in memory: after a restart the count starts again).
+const lastSeen = new Map();
+export const IDLE_TEXT = () => `You were signed out after ${LIMITS.idleMinutes} minute${LIMITS.idleMinutes === 1 ? '' : 's'} without activity. Please sign in again.`;
+
+/**
+ * The signed-in user for this request, or null. A session not used for LIMITS.idleMinutes ends (req.signedOutIdle is
+ * then set, for the message). { touch: false } only looks: the browser's "am I still signed in?" check is not activity.
+ */
+export function currentUser(req, { touch = true } = {}) {
   const hash = sessionHash(req);
   if (!hash) return null;
   const s = findSession(hash);
   if (!s) return null;
-  if (s.expires < Date.now()) { deleteSession(s.token_hash); return null; }
+  const now = Date.now();
+  if (s.expires < now) { endSession(s.token_hash); return null; }
+  const seen = lastSeen.get(hash) ?? now;
+  if (now - seen > LIMITS.idleMinutes * 60000) { endSession(s.token_hash); req.signedOutIdle = true; return null; }
+  if (touch || !lastSeen.has(hash)) lastSeen.set(hash, now);
+  if (lastSeen.size > 20000) for (const [k, t] of lastSeen) if (now - t > LIMITS.idleMinutes * 60000) lastSeen.delete(k);
   const user = findUserById(s.user_id);
   return user?.active ? user : null;
 }
+function endSession(hash) { deleteSession(hash); lastSeen.delete(hash); }
+/** For the tests: make a session look unused for this many minutes. */
+export function ageSession(req, minutes) { const h = sessionHash(req); if (lastSeen.has(h)) lastSeen.set(h, lastSeen.get(h) - minutes * 60000); }
 
 /** The visitor's address. Behind your own proxy (EVALU_TRUST_PROXY=1) it is the last address the proxy added. */
 export function clientIp(req) {
@@ -144,15 +159,17 @@ export async function handleAuthRoute(req, res, route) {
     deleteExpiredSessions();
     const token = randomBytes(32).toString('base64url');
     createSession(sha256(token), user.id, Date.now() + SESSION_MS);
+    lastSeen.set(sha256(token), Date.now()); // the idle time counts from the sign-in
     addAudit({ id: user.id, name: user.name }, 'signIn', '');
-    send(res, 200, { user: findUserById(user.id) }, { 'Set-Cookie': sessionCookie(token, SESSION_MS / 1000) });
+    send(res, 200, { user: findUserById(user.id), idleMinutes: LIMITS.idleMinutes }, { 'Set-Cookie': sessionCookie(token, SESSION_MS / 1000) });
     return true;
   }
 
   if (route === 'GET /api/auth/me') {
-    const user = currentUser(req);
-    if (!user) send(res, 401, { error: 'Not signed in.' });
-    else send(res, 200, { user });
+    // the browser's check while nobody uses the page (X-Evalu-Check: idle) does not count as activity
+    const user = currentUser(req, { touch: req.headers['x-evalu-check'] !== 'idle' });
+    if (!user) send(res, 401, { error: req.signedOutIdle ? IDLE_TEXT() : 'Not signed in.' });
+    else send(res, 200, { user, idleMinutes: LIMITS.idleMinutes });
     return true;
   }
 
@@ -160,7 +177,7 @@ export async function handleAuthRoute(req, res, route) {
     const token = parseCookies(req)[COOKIE];
     const who = currentUser(req);
     if (who) addAudit(who, 'signOut', '');
-    if (token) deleteSession(sha256(token));
+    if (token) endSession(sha256(token));
     send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
     return true;
   }

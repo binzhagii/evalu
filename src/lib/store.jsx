@@ -32,6 +32,8 @@ const DONE = {
   saveDraft: 'Saved. You can finish it later.',
 };
 
+const ENDED = 'Your session has ended. Please sign in again.';
+
 async function api(path, body) {
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
@@ -50,13 +52,18 @@ export function AppProvider({ children }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(''); // good news shown on the sign-in screen, e.g. "You have logged out"
   const [done, setDone] = useState(null); // { id, text }: the short confirmation after a change is saved
+  const [idleMinutes, setIdleMinutes] = useState(30); // the server signs out a session not used for this long
 
-  const signedOut = useCallback((msg = '', ok = '') => { setUser(null); setDb(null); setError(msg); setNotice(ok); }, []);
+  const signedOut = useCallback((msg = '', ok = '') => {
+    setUser(null); setDb(null); setError(msg); setNotice(ok);
+    // the page of the person who signed out is not kept in the address for the next one
+    try { if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* the address just stays */ }
+  }, []);
 
   const loadData = useCallback(async () => {
     const r = await api('/api/data');
     if (r.ok) setDb(r.data);
-    else if (r.status === 401) signedOut('Your session has ended. Please sign in again.');
+    else if (r.status === 401) signedOut(r.data.error || ENDED);
     else setError(r.data.error || 'Could not load data.');
   }, [signedOut]);
 
@@ -64,11 +71,35 @@ export function AppProvider({ children }) {
     (async () => {
       try {
         const r = await api('/api/auth/me');
-        if (r.ok) { setUser(r.data.user); if (!r.data.user.mustChangePassword) await loadData(); }
+        if (r.ok) { setUser(r.data.user); setIdleMinutes(r.data.idleMinutes || 30); if (!r.data.user.mustChangePassword) await loadData(); }
+        else if (r.status === 401 && r.data.error && r.data.error !== 'Not signed in.') setError(r.data.error); // e.g. signed out while away
       } catch { /* server offline: show the login screen */ }
       setChecking(false);
     })();
   }, [loadData]);
+
+  // Idle sign-out. Using the page (click, key, scroll, touch) is activity; the server is told at most every 5 minutes,
+  // also when nothing is saved (reading results). Once this tab was unused for the idle time, it asks the server each
+  // minute without counting as activity: if the session ended (another tab may still be in use), the screen is cleared,
+  // so the next person at a shared computer sees nothing.
+  useEffect(() => {
+    if (!user) return undefined;
+    let last = Date.now(), told = Date.now();
+    const active = () => {
+      last = Date.now();
+      if (last - told > 5 * 60000) { told = last; fetch('/api/auth/me', { credentials: 'same-origin' }).catch(() => {}); }
+    };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'];
+    for (const e of events) window.addEventListener(e, active, { passive: true, capture: true });
+    const timer = setInterval(async () => {
+      if (Date.now() - last < idleMinutes * 60000) return;
+      try {
+        const r = await fetch('/api/auth/me', { headers: { 'X-Evalu-Check': 'idle' }, credentials: 'same-origin' });
+        if (r.status === 401) { const d = await r.json().catch(() => ({})); signedOut(d.error || ENDED); }
+      } catch { /* server offline: try again next minute */ }
+    }, 60000);
+    return () => { for (const e of events) window.removeEventListener(e, active, { capture: true }); clearInterval(timer); };
+  }, [user, idleMinutes, signedOut]);
 
   // Returns { ok: true, user, enter } or { ok: false, error: 'message to show', wait: seconds before the next try }.
   // The data is loaded first; enter() then opens the app (the sign-in screen shows "Welcome" in between).
@@ -78,6 +109,7 @@ export function AppProvider({ children }) {
       if (!r.ok) return { ok: false, error: r.data.error || 'Sign-in failed. Please try again.', wait: Number(r.data.wait) || 0 };
       setError(''); setNotice('');
       const u = r.data.user;
+      setIdleMinutes(r.data.idleMinutes || 30);
       if (!u.mustChangePassword) await loadData(); // otherwise: choose a new password first
       return { ok: true, user: u, enter: () => setUser(u) };
     } catch {
@@ -89,7 +121,7 @@ export function AppProvider({ children }) {
   const changePassword = async (currentPassword, newPassword) => {
     try {
       const r = await api('/api/actions/changePassword', { currentPassword, newPassword });
-      if (r.status === 401) { signedOut('Your session has ended. Please sign in again.'); return { ok: false, error: '' }; }
+      if (r.status === 401) { signedOut(r.data.error || ENDED); return { ok: false, error: '' }; }
       if (!r.ok) return { ok: false, error: r.data.error || 'Could not change the password.' };
       setUser((u) => ({ ...u, mustChangePassword: false }));
       setDb(r.data.data);
@@ -117,7 +149,7 @@ export function AppProvider({ children }) {
         if (DONE[name] && !args?.preview) setDone({ id: Date.now(), text: DONE[name] }); // a short "done" message slides in
         return r.data.result;
       }
-      if (r.status === 401) signedOut('Your session has ended. Please sign in again.');
+      if (r.status === 401) signedOut(r.data.error || ENDED);
       else setError(r.data.error || 'Something went wrong. Please try again.');
     } catch {
       setError("Can't reach the server. Your change was not saved.");
@@ -131,7 +163,7 @@ export function AppProvider({ children }) {
       const res = await fetch('/api/actions/saveDraft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, ...draft }), credentials: 'same-origin', keepalive });
       const data = await res.json().catch(() => ({}));
       if (res.ok) { setDb((d) => (d ? { ...d, tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, draft } : t)) } : d)); return { ok: true }; }
-      if (res.status === 401) signedOut('Your session has ended. Please sign in again.');
+      if (res.status === 401) signedOut(data.error || ENDED);
       return { ok: false, error: data.error || 'Not saved.' };
     } catch {
       return { ok: false, error: "Can't reach the server." };
