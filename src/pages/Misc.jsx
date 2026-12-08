@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import { computeTarget, canSeeOwn, sectionStats, sectionStatsByRole, STAGE_LABEL, policyFor, currentPolicy, hasRule, ruleWords, ruleMark, inTerm, isExemptSection, participationForecast, forecastText, targetTypesOf, evaluateeRoleName } from '../lib/logic';
 import { linkFor } from '../lib/cycle';
-import { Card, Badge, Meter, Empty, Icon, RuleNote, Tabs, useNav, useTab } from '../ui';
+import { Card, Badge, Meter, Empty, Icon, RuleNote, Tabs, useNav, useTab, Loading } from '../ui';
 import { ResultCard, PastRecords } from './Reports';
 import { QrButton } from './ClassQr';
 import { MyPlans } from './Plans';
@@ -67,6 +68,7 @@ function MyPeriodResult({ period }) {
   const { db, user } = useApp();
   const results = targetTypesOf(db, user).map((type) => computeTarget(db, period.id, user.id, { targetType: type }));
   const [what, setWhat] = useState(null); // which UB printout is being printed right now
+  const ready = usePeriods([period.id]); // (a VP's own results of a finished period)
   const print = (kind, type) => {
     flushSync(() => setWhat({ kind, type }));
     document.body.classList.add('print-one'); // print only this period
@@ -75,6 +77,7 @@ function MyPeriodResult({ period }) {
     setWhat(null);
   };
   const show = (kind, type) => !what || (what.kind === kind && what.type === type); // Ctrl+P on the page still prints everything
+  if (!ready) return <Loading db={db} ids={[period.id]} />;
   return (
     <div className={'my-period' + (what ? ' print-this' : '')}>
       {results.map((res) => {

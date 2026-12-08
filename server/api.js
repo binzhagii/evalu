@@ -4,18 +4,20 @@
 //   GET  /api/auth/me          who am I?
 //   POST /api/auth/logout      sign out
 //   GET  /api/data             the data this user is allowed to see
+//   GET  /api/period-data?periodId=   the evaluations of one finished period (HR and the VPs get those when a page opens it)
 //   GET  /api/audit            audit log (HR only): who viewed, changed or released results
 //   POST /api/actions/<name>   make a change      (see server/actions.js)
 //                              e.g. changePassword, createUser, resetPassword
 //   GET  /api/health           is the server and its database working? (for monitoring; no sign-in)
 //
 // Used by the Vite dev server (vite.config.js) and the production server (server/index.js).
-import { getDb, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
+import { getDb, draftOf, save, saveChanged, addAudit, readAudit, verifyAudit, isEmpty } from './db.js';
 import { ensureSeeded } from './seed.js';
-import { handleAuthRoute, currentUser, sessionHash } from './auth.js';
+import { handleAuthRoute, currentUser, sessionHash, IDLE_TEXT } from './auth.js';
+import { rateLimited, sameOrigin } from './guard.js';
 import { actions, describeAction } from './actions.js';
-import { runDailyAutomation, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
-import { viewFor } from './view.js';
+import { runDailyAutomation, dailyWorkDue, syncOpenPeriods, canSeeAll, canSeeOwn, canSeeDept } from '../src/lib/logic.js';
+import { viewFor, periodData } from './view.js';
 import { queueNotifications, queueAccounts, clearOutbox, startMailer } from './mail.js';
 import { send, readJson, HttpError } from './http.js';
 import { oneAtATime } from './queue.js';
@@ -48,7 +50,7 @@ async function runAction(name, args, user, req) {
       result = await action.run(draft, args, user, ctx);
       saveChanged(draft, ctx.changed);
     } else {
-      draft = structuredClone(getDb());               // change a copy...
+      draft = draftOf(getDb());                       // change a copy (QA-04: the long lists are shared, frozen)...
       result = await action.run(draft, args, user, ctx);
       if (FOLLOWED.has(name) && !args?.preview) {
         const r = syncOpenPeriods(draft);
@@ -78,8 +80,9 @@ const stillFirstPassword = (id) => !!getDb().users.find((u) => u.id === id)?.mus
 function dailyAutomation() {
   return oneAtATime(() => {
     automationDue = false; lastAutomation = Date.now();
+    if (!dailyWorkDue(getDb())) return; // nothing due today: no copy of the database (QA-04)
     const before = new Set(getDb().notifications.map((n) => n.id));
-    const draft = structuredClone(getDb());
+    const draft = draftOf(getDb());
     const open = new Set(draft.periods.filter((p) => p.status === 'open').map((p) => p.id));
     if (!runDailyAutomation(draft)) return;
     save(draft);
@@ -136,10 +139,14 @@ export async function handleApi(req, res) {
     if (req.method === 'POST' && !(req.headers['content-type'] || '').startsWith('application/json')) {
       throw new HttpError(415, 'Requests must be JSON.');
     }
+    // a change must come from evalU's own page (a second lock next to the SameSite cookie)
+    if (req.method === 'POST' && !sameOrigin(req)) throw new HttpError(403, 'This request did not come from evalU. Open evalU and try again.');
     if (await handleAuthRoute(req, res, route)) return true;
 
     user = currentUser(req);
-    if (!user) throw new HttpError(401, 'Your session has ended. Please sign in again.');
+    if (!user) throw new HttpError(401, req.signedOutIdle ? IDLE_TEXT() : 'Your session has ended. Please sign in again.');
+    const wait = rateLimited(user.id);
+    if (wait) throw new HttpError(429, `Too many requests in a short time. Wait ${wait} second${wait > 1 ? 's' : ''}, then try again.`, { 'Retry-After': String(wait) });
     // A temporary password must be replaced before anything else can be done.
     if (user.mustChangePassword && route !== 'POST /api/actions/changePassword') {
       throw new HttpError(403, 'Please choose a new password first.');
@@ -149,6 +156,12 @@ export async function handleApi(req, res) {
       await automationOnOpen();
       logResultViews(getDb(), user);
       send(res, 200, viewFor(getDb(), user));
+      return true;
+    }
+    if (route === 'GET /api/period-data') {
+      const p = getDb().periods.find((x) => x.id === url.searchParams.get('periodId'));
+      if (!p) throw new HttpError(404, 'This period does not exist any more.');
+      send(res, 200, periodData(getDb(), user, p.id)); // the same rules as the rest of the data: only what this person may see
       return true;
     }
     if (route === 'GET /api/audit/verify') {
@@ -177,13 +190,15 @@ export async function handleApi(req, res) {
         throw new HttpError(400, 'Invalid request.');
       }
       const result = await runAction(m[1], args, user, req);
-      send(res, 200, { result, data: viewFor(getDb(), user) });
+      // the stamps of the lists the browser has ("tasks=…,results=…"): unchanged ones are not sent again (QA-04)
+      const have = Object.fromEntries(String(req.headers['x-evalu-have'] || '').split(',').map((x) => x.trim().split('=')).filter((x) => x.length === 2));
+      send(res, 200, { result, data: viewFor(getDb(), user, have) });
       return true;
     }
 
     throw new HttpError(404, 'Not found.');
   } catch (e) {
-    if (e instanceof HttpError) send(res, e.status, { error: e.message });
+    if (e instanceof HttpError) send(res, e.status, { error: e.message }, e.headers);
     else { logError('server', e); send(res, 500, { error: 'Server error. Please try again.' }); }
     return true;
   }

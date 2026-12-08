@@ -119,7 +119,10 @@ try {
   assert.ok(fv.tasks.some((x) => x.targetId === 'fac_a1' && typeof x.response?.comment === 'string' && x.evaluatorId === null), 'faculty sees anonymous comments');
 
   const hv = (await call('/api/data', { cookie: hr })).data;
-  assert.equal(hv.tasks.length, sql.prepare('SELECT count(*) n FROM tasks').get().n, 'HR sees all tasks');
+  // finished periods come when a page opens them (QA-04)
+  let hrSees = hv.tasks.length;
+  for (const id of hv.archive?.periods || []) hrSees += (await call(`/api/period-data?periodId=${id}`, { cookie: hr })).data.tasks.length;
+  assert.equal(hrSees, sql.prepare('SELECT count(*) n FROM tasks').get().n, 'HR sees all tasks');
   const raw = sql.prepare('SELECT comment FROM responses WHERE comment IS NOT NULL').get().comment;
   assert.ok(!raw.includes('Sample verbatim'), 'comments are encrypted in the database');
 

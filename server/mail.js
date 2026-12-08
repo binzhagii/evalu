@@ -36,10 +36,16 @@ const insert = sql.prepare(`INSERT INTO emails (ref, at, user_id, role, to_email
 function queue(list) {
   const at = new Date().toISOString();
   let n = 0;
-  for (const e of list) {
-    if (!e.user?.email || e.user.active === false) continue;
-    n += insert.run(e.ref, at, e.user.id, e.user.role, e.user.email, e.kind, e.subject, `Hello ${e.user.name},\n\n${e.body}\n\n${open()}\n\n${sign}`).changes;
-  }
+  // one transaction: the daily reminders are thousands of emails, and each write on its own waits for the disk
+  let own = false;
+  try { sql.exec('BEGIN'); own = true; } catch { /* already in a transaction */ }
+  try {
+    for (const e of list) {
+      if (!e.user?.email || e.user.active === false) continue;
+      n += insert.run(e.ref, at, e.user.id, e.user.role, e.user.email, e.kind, e.subject, `Hello ${e.user.name},\n\n${e.body}\n\n${open()}\n\n${sign}`).changes;
+    }
+  } catch (err) { if (own) sql.exec('ROLLBACK'); throw err; }
+  if (own) sql.exec('COMMIT');
   if (n) setImmediate(() => sendWaiting().catch((err) => console.error('[evalU] email failed:', err)));
   return n;
 }

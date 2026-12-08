@@ -312,42 +312,102 @@ function inTransaction(fn) {
   try { fn(); sql.exec('COMMIT'); } catch (e) { sql.exec('ROLLBACK'); throw e; }
 }
 
+/* QA-04: the two long lists, evaluations (with their answers) and notifications, are shared between the data and a copy
+   being changed, not copied: at university size copying them took seconds and comparing them about 2 million rows.
+   Their objects are frozen, so code that would change one in place fails at once (it must put a changed copy in its
+   place, see replaceIn in actions.js) instead of changing the data before it is saved. Saving writes only the objects
+   that were added, replaced or removed since the last save. */
+const SHARED = { tasks: ['tasks', 'responses', 'answers'], notifications: ['notifications'] };
+let savedLists = { tasks: [], notifications: [] }; // the lists as last saved
+function deepFreeze(o) {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
+  return o;
+}
+/** Remember the lists as saved and lock their objects; `fresh` = only these objects are new (all when not given). */
+function keepShared(db, fresh = null) {
+  for (const kind of Object.keys(SHARED)) { for (const o of fresh ? fresh[kind] || [] : db[kind]) deepFreeze(o); savedLists[kind] = db[kind]; }
+}
+/** A copy of the data to change and then save(): everything is copied except the two long lists, which are new lists of the same (frozen) objects. */
+export function draftOf(db) {
+  const { tasks, notifications, ...rest } = db;
+  return { ...structuredClone(rest), tasks: tasks.slice(), notifications: notifications.slice() };
+}
+
 /** The current data. Treat it as read-only; change data with save(). */
 export function getDb() {
-  if (!current) { current = readFromTables(); saved = snapshot(current); }
+  if (!current) { current = readFromTables(); saved = snapshot(current); keepShared(current); }
   return current;
 }
 
+// prepared once per kind of statement (preparing it again for each of 20,000 rows took longer than writing them)
+const statements = new Map();
+const prepared = (text) => statements.get(text) || statements.set(text, sql.prepare(text)).get(text);
 function upsertRow(t, json) {
   const row = JSON.parse(json);
   const cols = Object.keys(row);
   const upd = cols.filter((c) => !t.key.includes(c));
-  sql.prepare(`INSERT INTO ${t.name} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})
+  prepared(`INSERT INTO ${t.name} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})
     ON CONFLICT (${t.key.join(',')}) DO ${upd.length ? `UPDATE SET ${upd.map((c) => `${c}=excluded.${c}`).join(',')}` : 'NOTHING'}`)
     .run(...cols.map((c) => row[c]));
 }
 function deleteRow(t, k) {
-  sql.prepare(`DELETE FROM ${t.name} WHERE ${t.key.map((c) => `${c}=?`).join(' AND ')}`).run(...k.split('\u0000'));
+  prepared(`DELETE FROM ${t.name} WHERE ${t.key.map((c) => `${c}=?`).join(' AND ')}`).run(...k.split('\u0000'));
 }
 
 /** Write a changed copy of the db: only rows that differ are inserted, updated or deleted. */
 export function save(next) {
-  const after = snapshot(next);
-  inTransaction(() => {
-    for (const t of TABLES) {                     // inserts/updates, parents first
-      const before = saved.get(t.name);
-      for (const [k, json] of after.get(t.name)) if (before.get(k) !== json) upsertRow(t, json);
-    }
-    for (const t of [...TABLES].reverse()) {      // deletes, children first
-      const rows = after.get(t.name);
-      for (const k of saved.get(t.name).keys()) if (!rows.has(k)) deleteRow(t, k);
-    }
-  });
-  current = next; saved = after;
+  const writes = []; // [table, key, json | null]
+  const fresh = {};
+  // the other tables: every row compared with the row as last written
+  const after = new Map();
+  for (const t of TABLES) {
+    if (SHARED_TABLES.has(t.name)) continue;
+    const rows = new Map(t.rows(next).map((r) => [keyOf(t, r), JSON.stringify(r)]));
+    after.set(t.name, rows);
+    const before = saved.get(t.name);
+    for (const [k, json] of rows) if (before.get(k) !== json) writes.push([TABLE[t.name], k, json]);
+    for (const k of before.keys()) if (!rows.has(k)) writes.push([TABLE[t.name], k, null]);
+  }
+  // evaluations and notifications: only the objects that are not the ones saved last time
+  for (const kind of Object.keys(SHARED)) {
+    const was = new Set(savedLists[kind]), now = new Set(next[kind]);
+    // (a loop, not push(...rows): a whole new list at university size is millions of rows, too many for one call)
+    fresh[kind] = next[kind].filter((o) => !was.has(o));
+    for (const w of changedRows(kind, savedLists[kind].filter((o) => !now.has(o)), fresh[kind])) writes.push(w);
+  }
+  write(writes);
+  for (const [name, rows] of after) saved.set(name, rows);
+  current = next; keepShared(next, fresh);
 }
 
 const TABLE = Object.fromEntries(TABLES.map((t, i) => [t.name, { ...t, order: i }]));
-const PARTS = { tasks: ['tasks', 'responses', 'answers'], notifications: ['notifications'] };
+const SHARED_TABLES = new Set(Object.values(SHARED).flat());
+/** The rows to write when these objects of a shared list were removed (gone) and these were added (a changed copy is both). */
+function changedRows(kind, gone, added) {
+  const writes = [];
+  for (const name of SHARED[kind]) {
+    const t = TABLE[name];
+    const now = new Map(t.rows({ [kind]: added }).map((r) => [keyOf(t, r), JSON.stringify(r)]));
+    for (const [k, json] of now) if (saved.get(name).get(k) !== json) writes.push([t, k, json]);
+    for (const r of t.rows({ [kind]: gone })) { const k = keyOf(t, r); if (!now.has(k)) writes.push([t, k, null]); }
+  }
+  return writes;
+}
+/** Inserts/updates parents first, deletes children first, in one transaction; then remembers what was written. */
+function write(writes) {
+  inTransaction(() => {
+    for (const [t, , json] of writes.filter((w) => w[2] !== null).sort((a, b) => a[0].order - b[0].order)) upsertRow(t, json);
+    for (const [t, k] of writes.filter((w) => w[2] === null).sort((a, b) => b[0].order - a[0].order)) deleteRow(t, k);
+  });
+  for (const [t, k, json] of writes) { if (json === null) saved.get(t.name).delete(k); else saved.get(t.name).set(k, json); }
+  for (const name of new Set(writes.map((w) => w[0].name))) versions.set(name, (versions.get(name) || 0) + 1);
+}
+
+/* A stamp of some tables: it changes whenever a row of one of them is written (and when the server starts). HR's
+   browser sends back the stamps of the lists it has; when they are still the same, they are not sent again. */
+const versions = new Map();
+const started = Date.now().toString(36);
+export const stampOf = (...tables) => [started, ...tables.map((t) => versions.get(t) || 0)].join('-');
 
 /**
  * The busy paths (answering, drafts, reading notifications) change one task or a few notifications. Comparing the
@@ -358,22 +418,11 @@ const PARTS = { tasks: ['tasks', 'responses', 'answers'], notifications: ['notif
 export function saveChanged(next, changed) {
   const writes = []; // [table, key, json | null]
   for (const [kind, pairs] of Object.entries(changed)) {
-    for (const { before, after } of pairs || []) {
-      for (const name of PARTS[kind]) {
-        const t = TABLE[name];
-        const old = t.rows({ [kind]: before ? [before] : [] }).map((r) => keyOf(t, r));
-        const now = new Map(t.rows({ [kind]: after ? [after] : [] }).map((r) => [keyOf(t, r), JSON.stringify(r)]));
-        for (const [k, json] of now) if (saved.get(name).get(k) !== json) writes.push([t, k, json]);
-        for (const k of old) if (!now.has(k)) writes.push([t, k, null]);
-      }
-    }
+    for (const { before, after } of pairs || []) for (const w of changedRows(kind, before ? [before] : [], after ? [after] : [])) writes.push(w);
   }
-  inTransaction(() => {
-    for (const [t, , json] of writes.filter((w) => w[2] !== null).sort((a, b) => a[0].order - b[0].order)) upsertRow(t, json);
-    for (const [t, k] of writes.filter((w) => w[2] === null).sort((a, b) => b[0].order - a[0].order)) deleteRow(t, k);
-  });
-  for (const [t, k, json] of writes) { if (json === null) saved.get(t.name).delete(k); else saved.get(t.name).set(k, json); }
+  write(writes);
   current = next;
+  keepShared(next, Object.fromEntries(Object.entries(changed).map(([kind, pairs]) => [kind, (pairs || []).map((p) => p.after).filter(Boolean)])));
 }
 
 /** Replace everything (first run, or HR "Reset simulated data"). Every db.users entry needs a passwordHash. */
@@ -402,7 +451,8 @@ export function replaceAll(db) {
     const keep = new Set(users.map((u) => u.id));
     for (const { id } of all('SELECT id FROM users')) if (!keep.has(id)) sql.prepare('DELETE FROM users WHERE id=?').run(id); // sessions cascade
   });
-  current = readFromTables(); saved = snapshot(current);
+  current = readFromTables(); saved = snapshot(current); keepShared(current);
+  for (const t of TABLES) versions.set(t.name, (versions.get(t.name) || 0) + 1); // emptied above, not by write(): every stamp changes
   save(db);
 }
 

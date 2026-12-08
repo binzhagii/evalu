@@ -7,7 +7,7 @@ import {
   isInstitutionalEmail, INSTITUTION_DOMAIN, notify, directors, pendingApprovals, resultHeads, hrUsers, isEvaluatee, isTeacher, isNursingDept, stageAtLeast, isResultHead, PLAN_OUTCOMES, UB_DEPARTMENTS, missingUbDepartments, MAX_RATING, CLASS_TYPES, toolMax, ratingMeanings, MEANING_MAX, finalMax, scaleOf, startingWords, SCALE_LOWEST, SCALE_HIGHEST,
   groupsOf, ratingGroups, toolStatus, toolKey, sameTool, toolParts, toolProblems, toolSwitchMixes, toolName, defaultFormula, personIn, groupUse, groupUsedBefore, DEPT_KINDS, deptKeep, workingTerm, termLabel, isPastClass, suggestClassType, notStarted, deadlinePassed, closeNow, taskKey, policyFor, today, samePeriod, deptName,
   currentPolicy, formulaKey, activeFormula, formulaSnapshot, formGroups, validateFormula, methodOf, commentParts, METHODS, AGGREGATIONS, MISSING_RULES, ROUNDING_METHODS,
-  runThresholdCheck, formUsed, computeAll, storeResults, lastPeriodTools, periodToolCheck, periodToolKeys, toolsEditable, versionOf, canFinish,
+  runThresholdCheck, formUsed, computeAll, storeResults, lastPeriodTools, periodToolCheck, periodToolKeys, toolsEditable, versionOf, canFinish, forgetIndexes,
 } from '../src/lib/logic.js';
 import { HttpError } from './http.js';
 import { encryptText, decryptText, hashPassword, verifyPassword } from './secrets.js';
@@ -137,6 +137,7 @@ function checkNewPassword(pw, u) {
  *  API can save just that row (see saveChanged in server/db.js). `ctx.changed` collects what changed. */
 function replaceIn(list, before, after, ctx, kind) {
   list[list.indexOf(before)] = after;
+  forgetIndexes(list); // a look-up built before still points to the old object
   ctx?.changed?.[kind]?.push({ before, after });
   return after;
 }

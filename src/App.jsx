@@ -196,6 +196,26 @@ const firstOpen = () => { try { return !sessionStorage.getItem(INTRO_KEY) && !re
 // stay on evalU's pages instead of leaving the app or jumping back to the first page.
 const pageInAddress = () => (window.location.hash.match(/^#\/([a-z]+)$/i) || [])[1] || null;
 
+/**
+ * The address always names the page on the screen. A page you can't open (another role's, or one that doesn't exist)
+ * shows your first page, and the address changes to it too. It is replaced, not added, so Back is not affected.
+ */
+function AddressSync({ page, home, pages }) {
+  useEffect(() => {
+    const fix = () => {
+      if (!window.location.hash) return;
+      const asked = pageInAddress();
+      if (asked === page || (asked && pages.split(' ').includes(asked))) return; // a page of yours (Back, a typed one): it opens
+      try { window.history.replaceState(null, '', home ? window.location.pathname + window.location.search : `#/${page}`); } catch { /* the address just stays */ }
+    };
+    fix();
+    window.addEventListener('popstate', fix); // typed in the address bar, or Back / Forward
+    window.addEventListener('hashchange', fix);
+    return () => { window.removeEventListener('popstate', fix); window.removeEventListener('hashchange', fix); };
+  }, [page, home, pages]);
+  return null;
+}
+
 function Shell() {
   const { db, user, checking, error, clearError, done, clearDone, logout } = useApp();
   const [tab, setTab] = useState(pageInAddress);
@@ -205,6 +225,9 @@ function Shell() {
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
+  // another person signing in starts on their own first page (signing out clears the address)
+  const [pageOwner, setPageOwner] = useState(user?.id);
+  if (user?.id !== pageOwner) { setPageOwner(user?.id); setTab(pageInAddress()); setNavArgs({}); }
   const [menu, setMenu] = useState(false); // phone menu open?
   const [openGroup, setOpenGroup] = useState(null); // null: the group of the page you are on; '' none
   const [intro, setIntro] = useState(firstOpen);
@@ -236,6 +259,7 @@ function Shell() {
   const shown = openGroup ?? navSections.find((s) => s.label && s.items.some(([k]) => k === key))?.label;
   return (
     <NavContext.Provider value={go}>
+      <AddressSync page={key} home={isHome} pages={nav.map((n) => n[0]).join(' ')} />
       <div className="app">
         {/* phones and small tablets: a top bar with a menu button instead of the sidebar */}
         <header className="mobile-bar">

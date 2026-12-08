@@ -399,8 +399,9 @@ Requirements from Chapter 3, Tables 8 and 9.
 | `npm run start:demo` | The same server with the sample data (demo mode) |
 | `npm run reset-hr -- <username>` | Gives an HR account a new temporary password (run on the server) |
 | `npm test` | Logic, backend and validation tests (temporary databases) |
-| `npm run test:validation` | 150 validation cases (the panel's scenarios and the QA audit fixes); writes `docs/test-report.md` |
+| `npm run test:validation` | 193 validation cases (the panel's scenarios, the QA audit fixes and API security); writes `docs/test-report.md` |
 | `npm run test:load` | 35 simultaneous users; writes `docs/load-test-report.md` (`npm run test:load -- 100` for another number) |
+| `npm run test:scale` | University size: 20,000 students in 3,000 classes, 120,000 evaluations; times the daily work, HR's results and each role's opening; writes `docs/load-test-report-ub.md` (`npm run test:scale -- 5000` for another number; `npm run test:scale -- 20000 2` adds a finished semester of the same size and writes `docs/load-test-report-ub-2sem.md`). Takes several minutes and about 2 GB of memory |
 | `npm run lint` | Code checks with oxlint |
 
 ### Project structure
@@ -426,6 +427,8 @@ The database is SQLite (built into Node), stored in `server/data/evalu.db`. To l
 
 Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_students`, `criteria`, `instruments` (forms), `instrument_items`, `group_weights`, `formulas` (versioned configurations), `periods`, `tasks`, `responses`, `answers`, `results` (stored with computation snapshots), `policies`, `notifications`, `result_requests`, `past_results`, `audit_log`, `sessions`. The schema is at the top of `server/db.js`.
 
+How a change is saved (built for university size, see `npm run test:scale`): the data is kept in memory. A change works on a copy and is saved only if it does not fail. The two long lists, evaluations (with their answers) and notifications, are not copied: their records are shared and locked, so code that would change one in place fails at once, and a change puts a new record in its place instead. Saving writes only the records that were added, replaced or removed. HR's browser sends the stamps of the lists it has with each change; when the evaluations (or the stored results) did not change, they are not sent again. HR and the VPs open evalU without the evaluations of finished periods (except the period the Overview's checklist is about); a page that shows a finished period loads its evaluations then (`GET /api/period-data`, with the same rules as the rest of the data), once per sign-in. What the other pages need to know about those periods (which tools, groups, classes and questions they used) comes with the data.
+
 | File | What it does |
 | --- | --- |
 | `server/api.js` | All `/api/*` routes |
@@ -442,18 +445,26 @@ Tables: `departments`, `evaluator_groups`, `users`, `sections`, `section_student
 
 - `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
 - `GET /api/data`: the data the signed-in user may see
+- `GET /api/period-data?periodId=`: the evaluations of one finished period, with the same rules (HR and the VPs get these when a page shows that period)
 - `POST /api/actions/<name>`: make a change, e.g. `submitEvaluation`, `closePeriod`, `approveRelease`, `importClassList`, `reviseForm` (full list in `server/actions.js`)
 - `GET /api/audit`: the audit log (HR only)
 
 ### Security
 
 - Passwords are stored only as salted scrypt hashes. Sessions use an `HttpOnly`, `SameSite=Strict` cookie (8 hours; `Secure` when `NODE_ENV=production`), and only a hash of the session token is stored.
+- **Idle sign-out:** a session not used for 30 minutes ends (`EVALU_IDLE_MINUTES`). Using the page counts, also when nothing is saved; the screen goes back to the sign-in page with the reason, so the next person at a shared lab computer sees nothing. Changing your password signs out your other devices; deactivating an account or an HR password reset signs that person out at once.
+- **Rate limit:** a signed-in account may send 300 requests a minute (`EVALU_RATE_LIMIT`); more gets "Too many requests. Wait N seconds" (HTTP 429). It counts per account, not per address, because a computer lab or the campus Wi-Fi may share one address. Normal use stays under 60.
+- **Origin check:** a change (POST) is accepted only from evalU's own page: the browser's `Origin` must name the server (or `Sec-Fetch-Site` must not say another site). Behind a proxy that changes the Host header, set `EVALU_ORIGIN=https://your-address`.
+- **SQL injection:** every value goes to SQLite as a separate parameter (`?`), never inside the SQL text; the only SQL built from text uses table and column names written in the code. Actions change the data in memory and one save function writes it.
 - After 5 wrong passwords for a username (from one computer, or from any), each try waits longer: 1, 2, 4, 8, 16, then 30 seconds. A correct sign-in or 15 quiet minutes clear it. One address that tries 100 different usernames wrongly within 15 minutes (guessing across accounts) is stopped for 15 minutes; behind your own proxy set `EVALU_TRUST_PROXY=1` so this uses the visitor's address.
 - New accounts start with their ID as the password and must replace it before doing anything else.
 - Results are never released past the VPs when no VP account is active. A rule, formula draft or list of excluded words that someone else saved after you opened the page is not overwritten: you are asked to reload.
 - Every reply carries security headers (Content-Security-Policy, X-Frame-Options, nosniff, Referrer-Policy; HSTS with `NODE_ENV=production`).
 - Every action checks the user's role on the server. Students and staff can only answer their own tasks; only HR can manage periods, assignments, forms, weights and accounts.
-- Each role receives only what it may see. Students see only their own tasks; faculty see their own results only after release, without evaluator names or comments; VPs see released periods only, without evaluator names.
+- Each role receives only what it may see (`server/view.js`). Students see only their own tasks; faculty see their own results only after release, without evaluator names; VPs see released periods only, without evaluator names. Students, teachers, staff and heads get a **fixed list** of fields (an allow-list): periods without the VPs' approvals and return reasons or the forecast; the rules without who changed them; only formulas in use, and only for their own category and the people whose results they receive (students get no scoring at all); only the tools, departments, groups and categories of their own evaluations and results. A field added to the data later stays with HR and the VPs until it is put on the list.
+- `/api/data` can be opened in the browser by anyone signed in, as with every web app: the browser needs the data to draw the pages. That is why the server, not the page, decides what each person receives.
+- The address bar holds only a page name (`#/reports`). A page that isn't in your menu (another role's, or one that doesn't exist) shows your first page and the address changes to it; anything after the name is ignored. Signing out clears the page from the address.
+- Tests TC-185 to TC-189 check SQL injection, tampered ids, roles and addresses, file paths, the fields each role receives, idle sign-out, the rate limit and the origin check (`npm test`).
 - Dean/Chair comments are encrypted in the database with a key kept on the server (`server/data/secret.key`, or the `EVALU_SECRET` environment variable).
 - `server/data/` (the database and the key) is git-ignored. evalU copies the database **every day** (kept 14 days) and **before** the database is upgraded to a new version (last 10 kept), into `server/data/backups` with a copy of `secret.key`. Point `EVALU_BACKUP_DIR` at another disk and copy that folder elsewhere too: without `secret.key`, encrypted comments can't be read. How to restore: [docs/deployment.md](docs/deployment.md#restore-a-backup).
 - The server writes one log file a day to `server/data/logs` (kept 30 days): each request (time, status, user id, duration) and any errors. No passwords, answers or comments.

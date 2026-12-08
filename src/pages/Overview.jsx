@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import { STAGES, taskStatus, sectionStatsByRole, userById, computeAll, canSeeAll, policyFor, hasRule, periodMax, ruleMark, hasFinal, pendingApprovals, groupName, participationForecast, periodStage, PERIOD_STAGES } from '../lib/logic';
 import { cyclePeriod, cycleSteps, needsYou, nextStep } from '../lib/cycle';
 import { ApprovalPanel } from './Reports';
-import { Card, Tabs, useTab, Stat, Stats, Meter, Badge, Empty, PeriodPicker, Icon, useNav, fmt, pct, dueText, daysUntil, ForecastBadge } from '../ui';
+import { Card, Tabs, useTab, Stat, Stats, Meter, Badge, Empty, PeriodPicker, Icon, useNav, fmt, pct, dueText, daysUntil, ForecastBadge, Loading } from '../ui';
 
 const STAGE_SHORT = { hr: 'HR only', dir: 'VPs', faculty: 'Faculty' };
 
@@ -36,12 +37,14 @@ function NeedsYou({ db, go }) {
 function CycleSteps({ db, go }) {
   const [pidSel, setPid] = useState('');
   const p = db.periods.find((x) => x.id === pidSel) || cyclePeriod(db);
+  const ready = usePeriods([p?.id]); // an earlier period HR picks: its evaluations are loaded first
   const steps = useMemo(() => cycleSteps(db, p), [db, p]);
   const next = nextStep(steps);
   const open = (s) => go(s.page, s.page === 'periods' && p ? { periodId: p.id } : {}); // a period step opens that period
   const groups = [...new Set(steps.map((s) => s.group))];
   return (
     <Card title={`What to do${p ? `: ${p.name}` : ''}`} actions={db.periods.length > 1 && <PeriodPicker periods={db.periods} value={p?.id} onChange={setPid} />}>
+      {!ready ? <p className="muted">Loading the evaluations of {p.name}…</p> : <>
       {next
         ? <div className="note"><b>Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</b> {next.detail} <button className="link next-link" onClick={() => open(next)}>Open {next.label} →</button></div>
         : <div className="note ok"><b>Everything is done for {p.name}.</b> For the next semester, create its period under Dates &amp; release and start again from step 1.</div>}
@@ -59,6 +62,7 @@ function CycleSteps({ db, go }) {
           </ol>
         </div>
       ))}
+      </>}
     </Card>
   );
 }
@@ -157,8 +161,10 @@ export function VpOverview() {
   const periods = db.periods.filter((p) => canSeeAll(user, p));
   const [pidSel, setPid] = useState(periods[periods.length - 1]?.id);
   const pid = periods.some((p) => p.id === pidSel) ? pidSel : periods[periods.length - 1]?.id; // newest if none chosen yet
+  const ready = usePeriods([pid]);
   const all = useMemo(() => (pid ? computeAll(db, pid) : []), [db, pid]);
   if (!periods.length) return <Card><Empty icon="clock" title="No results released to you yet">HR releases results to VPs after a period is closed.</Empty></Card>;
+  if (!ready) return <Loading db={db} ids={[pid]} />;
 
   const complete = all.filter(hasFinal);
   const separateCount = all.filter((r) => r.status === 'separate').length;

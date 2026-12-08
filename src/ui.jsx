@@ -96,6 +96,12 @@ export function Meter({ value, mark, tone }) {
   );
 }
 
+/** QA-04: shown while the evaluations of a finished period are loaded (they come when a page shows the period). */
+export function Loading({ db, ids }) {
+  const names = (ids || []).map((id) => db.periods.find((p) => p.id === id)?.name).filter(Boolean);
+  return <Card><Empty icon="clock" title={`Loading ${names.join(' and ') || 'the evaluations'}…`}>The evaluations of a finished period are loaded when a page shows it.</Empty></Card>;
+}
+
 export function Empty({ icon = 'check', title, children }) {
   return (
     <div className="empty">

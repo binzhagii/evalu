@@ -13,7 +13,8 @@
     "reset-hr": "node server/reset-hr.js",
     "test": "node tests/logic.test.mjs && node tests/api.test.mjs && node tests/validation.test.mjs",
     "test:validation": "node tests/validation.test.mjs",
-    "test:load": "node tests/load.test.mjs"
+    "test:load": "node tests/load.test.mjs",
+    "test:scale": "node --max-old-space-size=8192 tests/scale.test.mjs"
   },
   "dependencies": {
     "nodemailer": "10.6.0",

@@ -70,5 +70,5 @@ export function parseCookies(req) {
 
 /** Error with an HTTP status, thrown by actions and caught by the API router. */
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, headers = {}) { super(message); this.status = status; this.headers = headers; }
 }

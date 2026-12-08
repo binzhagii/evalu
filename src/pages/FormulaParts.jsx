@@ -2,6 +2,7 @@
 // (the percentage of each evaluator group, and the parts inside its tool), and adding an evaluator group in one go.
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
+import { usePeriods } from '../lib/periods';
 import {
   CLASS_TYPES, activeFormula, currentPolicy, defaultFormula, deptName, formGroups, formulaSnapshot, plural, groupName, groupsOf,
   canSeeAll, computeFinal, computeTarget, howInWords, targetsOf, personIn, methodOf, targetTypesIn, targetTypesOf, evaluateeRoles, evaluateeRoleName, toolName, toolParts, toolProblems, toolStatus, finalMax,
@@ -45,9 +46,10 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
   const closed = db.periods.filter((p) => p.status === 'closed' && canSeeAll(user, p)); // a VP sees only the periods sent to them
   const [pid, setPid] = useState(closed.at(-1)?.id || '');
   const [showList, setShowList] = useState(false);
+  const ready = usePeriods([pid]); // a finished period: its evaluations are loaded first
   const people = targetsOf(db, pid).filter((u) => { const who = personIn(db, pid, u, tt); return targetTypesIn(db, pid, u).includes(tt) && (!dept || who.dept === dept); });
-  const real = useMemo(() => (pid ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id, { targetType: tt }), next: computeTarget(db, pid, u.id, { formula: draft, targetType: tt }) }))
-    .filter((r) => r.now.final != null || r.next.final != null || r.now.status === 'separate' || r.next.status === 'separate') : []), [db, pid, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const real = useMemo(() => (pid && ready ? people.map((u) => ({ u, now: computeTarget(db, pid, u.id, { targetType: tt }), next: computeTarget(db, pid, u.id, { formula: draft, targetType: tt }) }))
+    .filter((r) => r.now.final != null || r.next.final != null || r.now.status === 'separate' || r.next.status === 'separate') : []), [db, pid, draft, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const sameResult = (a, b) => JSON.stringify(a.groupResults || a.final) === JSON.stringify(b.groupResults || b.final);
   const changed = real.filter((r) => !sameResult(r.now, r.next));
   const tag = (r) => (r.status === 'separate' ? null : r.final == null ? <Badge kind="overdue">no rating</Badge> : null);
@@ -69,8 +71,8 @@ function TryItReady({ db, tt, dept, draft, baseline }) {
       {closed.length > 0 && (
         <p>
           On <Select value={pid} onChange={setPid}>{closed.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>:{' '}
-          <b>{changed.length} of {real.length}</b> {evaluateeRoleName(db, tt).toLowerCase()} would get a different rating.{' '}
-          {changed.length > 0 && <button className="link" onClick={() => setShowList(!showList)}>{showList ? 'Hide' : 'See who'}</button>}
+          {!ready ? <span className="muted">loading its evaluations…</span> : <><b>{changed.length} of {real.length}</b> {evaluateeRoleName(db, tt).toLowerCase()} would get a different rating.</>}{' '}
+          {ready && changed.length > 0 && <button className="link" onClick={() => setShowList(!showList)}>{showList ? 'Hide' : 'See who'}</button>}
           <span className="muted small"> (Nothing is changed: this is only a test.)</span>
         </p>
       )}
