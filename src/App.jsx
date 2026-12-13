@@ -52,9 +52,27 @@ function DoneToast({ text, onClose }) {
   );
 }
 
+// Why "Sign in with your UB account" did not sign the person in (the server sends ?signin=<reason>)
+const GOOGLE_MESSAGES = {
+  noaccount: 'This UB account has no evalU account yet. Ask the HRMC office.',
+  notub: 'Use your UB Google account (…@ubaguio.edu or …@s.ubaguio.edu), not a personal one.',
+  inactive: 'This account is deactivated. Please contact the HRMC office.',
+  cancelled: 'Signing in with your UB account was cancelled.',
+  expired: 'That took too long. Click "Sign in with your UB account" again.',
+  busy: 'Too many tries from this network. Wait 15 minutes, then try again.',
+  off: 'Signing in with a UB account is not set up yet. Use your UB email and password.',
+  failed: 'Could not sign in with your UB account. Try again, or use your UB email and password.',
+};
+
+/** Back from Google without being signed in: why ('' otherwise). */
+function googleError() {
+  const why = new URLSearchParams(window.location.search).get('signin');
+  return why ? GOOGLE_MESSAGES[why] || GOOGLE_MESSAGES.failed : '';
+}
+
 function Login() {
   const { login, error, notice, clearNotice } = useApp();
-  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(error);
+  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(() => googleError() || error);
   const [show, setShow] = useState(false); const [busy, setBusy] = useState(false); const [caps, setCaps] = useState(false);
   const [welcome, setWelcome] = useState(''); // signed in: "Welcome, <name>" shows for a moment, then evalU opens
   const [wait, setWait] = useState(0); // seconds before the next try (after 5 wrong ones)
@@ -72,6 +90,13 @@ function Login() {
   };
   // the "logged out" banner closes by itself after a few seconds
   useEffect(() => { if (!notice) return; const t = setTimeout(clearNotice, 4000); return () => clearTimeout(t); }, [notice]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Sign in with your UB account" (server/google.js): until Google is set up, clicking it says so
+  const [google, setGoogle] = useState(false);
+  useEffect(() => {
+    fetch('/api/auth/options').then((r) => r.json()).then((o) => setGoogle(!!o.google)).catch(() => {});
+    // the reason is already shown (see googleError); tidy the address bar
+    if (window.location.search.includes('signin=')) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  }, []);
   return (
     <div className="login-wrap">
       <div className="login-bg" aria-hidden="true" />
@@ -110,6 +135,10 @@ function Login() {
           <button type="submit" className="login-submit" disabled={busy || !!welcome || wait > 0}>
             {welcome ? <><Icon name="check" size={18} /> Signed in</> : wait > 0 ? <>Wait {wait} s</> : busy ? <><span className="btn-spin" aria-hidden="true" />Signing in…</> : <>Log in <Icon name="arrow" size={18} /></>}
           </button>
+          {!welcome && <>
+            <div className="login-or" aria-hidden="true"><span>or</span></div>
+            <a className="login-ub" href="/api/auth/google" onClick={(e) => { if (!google) { e.preventDefault(); setErr(GOOGLE_MESSAGES.off); } }}><Icon name="globe" size={18} /> Sign in with your UB account</a>
+          </>}
           <p className="lc-foot">Trouble signing in? Contact the HRMC office.</p>
         </form>
       </main>

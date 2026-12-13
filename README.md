@@ -118,6 +118,27 @@ There is **no sign-up page**. What you can see depends on your role, so only HR 
 
 **Wrong passwords.** The first 5 wrong tries don't wait. Then each try waits a little longer: 1, 2, 4, 8, 16 and at most 30 seconds. The sign-in button counts down. A correct sign-in, or 15 quiet minutes, starts over.
 
+**Sign in with your UB account.** When Google is set up (below), the sign-in screen also shows **Sign in with your UB account**, like Blackboard's "Sign in with University Account". UB's email runs on Google, so Google checks who the person is and evalU signs them in to **their existing account**: no password to type or remember.
+
+- It never makes an account. Accounts still come from HR (class-list import or People & sign-in), the way Blackboard's come from UB's records. A UB Google account with no evalU account is told to ask the HRMC office.
+- Only UB-managed Google accounts (`…@ubaguio.edu`, `…@s.ubaguio.edu`) work; personal Gmail is refused.
+- The first time someone uses it, evalU does not ask for a new password, and their first password (the ID) stops working, since others may know it. HR's **Reset password** gives a new one if they ever want to sign in with a password.
+- The UB email and password sign-in stays (the HR account `hrmc` is not a Google account, and it works if Google can't be reached).
+
+To set it up (ask UB's IT office; it is free):
+
+1. In [Google Cloud Console](https://console.cloud.google.com/) with a UB Google account: create a project, then **APIs & Services → OAuth consent screen**: choose **Internal** (only UB accounts can use it, and Google does not need to review it).
+2. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**. Under **Authorized redirect URIs** add `https://<evalU's address>/api/auth/google/callback` (for a test on this computer: `http://localhost:3000/api/auth/google/callback`).
+3. Give evalU the Client ID and Client secret it shows:
+
+| Setting | Example |
+| --- | --- |
+| `EVALU_GOOGLE_CLIENT_ID` | `1234-abc.apps.googleusercontent.com` |
+| `EVALU_GOOGLE_CLIENT_SECRET` | the secret (keep it out of git) |
+| `EVALU_APP_URL` | `https://evalu.ubaguio.edu` (must match the redirect URI; not needed for localhost) |
+
+In PowerShell: `$env:EVALU_GOOGLE_CLIENT_ID="..."; $env:EVALU_GOOGLE_CLIENT_SECRET="..."; npm start`. With Docker, put them in `.env`. Without them the button still shows, and clicking it says it is not set up yet.
+
 ---
 
 ## Walkthrough

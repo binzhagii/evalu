@@ -5,7 +5,8 @@ import { isInstitutionalEmail, INSTITUTION_DOMAIN } from '../src/lib/logic.js';
 import { DEMO_PASSWORD } from '../src/lib/seed.js';
 import { findUserByUsername, findUserByEmail, addAudit, findUserById, createSession, findSession, deleteSession, deleteExpiredSessions, getDb, draftOf, save } from './db.js';
 import { verifyPassword, hashPassword, sha256 } from './secrets.js';
-import { send, readJson, parseCookies } from './http.js';
+import { send, readJson, parseCookies, SECURITY_HEADERS } from './http.js';
+import { googleOn, startGoogle, finishGoogle } from './google.js';
 import { DEMO, TRUST_PROXY, LIMITS } from './config.js';
 import { oneAtATime } from './queue.js';
 
@@ -21,6 +22,19 @@ const MAX_USERS_PER_ADDRESS = 100;    // QA-08: different usernames tried wrongl
 function sessionCookie(value, maxAgeSec) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure}`;
+}
+
+// Remembers one Google sign-in attempt for 10 minutes. Lax, not Strict: Google's page sends the browser back here.
+const GOOGLE_COOKIE = 'evalu_g';
+function googleCookie(value, maxAgeSec) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${GOOGLE_COOKIE}=${value}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
+}
+
+/** Sends the browser to another address. */
+function goTo(res, location, cookies = []) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...(cookies.length && { 'Set-Cookie': [].concat(cookies) }) });
+  res.end();
 }
 
 /** SHA-256 of this request's session token ('' if none). */
@@ -162,6 +176,43 @@ export async function handleAuthRoute(req, res, route) {
     lastSeen.set(sha256(token), Date.now()); // the idle time counts from the sign-in
     addAudit({ id: user.id, name: user.name }, 'signIn', '');
     send(res, 200, { user: findUserById(user.id), idleMinutes: LIMITS.idleMinutes }, { 'Set-Cookie': sessionCookie(token, SESSION_MS / 1000) });
+    return true;
+  }
+
+  // Which ways to sign in this server offers (the sign-in screen asks before showing the Google button).
+  if (route === 'GET /api/auth/options') { send(res, 200, { google: googleOn() }); return true; }
+
+  // "Sign in with your UB account" (server/google.js): off to Google, then back here with a one-time code.
+  if (route === 'GET /api/auth/google') {
+    if (!googleOn()) { goTo(res, '/?signin=off'); return true; }
+    const { remember, location } = startGoogle(req);
+    goTo(res, location, googleCookie(remember, 600));
+    return true;
+  }
+  if (route === 'GET /api/auth/google/callback') {
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    const done = (why, cookie) => goTo(res, why ? `/?signin=${why}` : '/', [googleCookie('', 0), ...(cookie ? [cookie] : [])]);
+    if (!googleOn()) { done('off'); return true; }
+    if (q.get('error')) { done('cancelled'); return true; } // the person pressed Cancel on Google's page
+    const ip = clientIp(req);
+    if (addressBlockedFor(ip)) { done('busy'); return true; }
+    const r = await finishGoogle(req, { code: q.get('code'), state: q.get('state'), remembered: parseCookies(req)[GOOGLE_COOKIE] });
+    if (r.fail) { done(r.fail); return true; }
+    const user = findUserByEmail(r.email);
+    if (!user) { recordSpread(ip, r.email); done('noaccount'); return true; }
+    if (!user.active) { done('inactive'); return true; }
+    // First sign-in with Google: no temporary password to replace. The first password (the ID) stops working,
+    // since anyone who knows the ID could use it; HR's "Reset password" gives a new one if it is ever needed.
+    if (user.must_change_password) {
+      const unusable = await hashPassword(randomBytes(32).toString('hex'));
+      await updateAccount(user.id, (u) => { if (u.mustChangePassword) Object.assign(u, { mustChangePassword: false, tempPassword: null, passwordHash: unusable }); });
+    }
+    deleteExpiredSessions();
+    const token = randomBytes(32).toString('base64url');
+    createSession(sha256(token), user.id, Date.now() + SESSION_MS);
+    lastSeen.set(sha256(token), Date.now()); // the idle time counts from the sign-in
+    addAudit({ id: user.id, name: user.name }, 'signIn', 'With the UB Google account');
+    done('', sessionCookie(token, SESSION_MS / 1000));
     return true;
   }
 

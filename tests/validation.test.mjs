@@ -1994,6 +1994,54 @@ try {
     out.missing = (await call('/api/period-data?periodId=nope', { cookie: hr })).status;
     return out;
   });
+  await tc('TC-194', 'Sign in with the UB account', 'Not set up: no button. Set up (with a pretend Google): a teacher and a student sign in with their UB Google accounts; a UB email with no evalU account; a personal Gmail; a UB address that is not a UB-managed account; an old or copied link; Cancel on Google\'s page; a student signing in for the first time (no new password asked, the first password stops working)',
+    { off: { button: false, goes: '/?signin=off' }, button: true, teacher: 'fac_a1', student: 'st_a10', noAccount: '/?signin=noaccount', gmail: '/?signin=notub', notManaged: '/?signin=notub', badLink: '/?signin=expired', cancelled: '/?signin=cancelled', firstTime: { signedIn: true, askedNewPassword: false, oldPasswordWorks: false }, accountsMade: 0 }, async () => {
+    const offStart = await fetch(`http://localhost:${server.address().port}/api/auth/google`, { redirect: 'manual' });
+    const off = { button: (await call('/api/auth/options')).data.google, goes: offStart.headers.get('location') };
+    // a pretend Google token address: it hands back the details the test put in the one-time code
+    const google = http.createServer((req, res) => {
+      let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+        const f = new URLSearchParams(b);
+        if (f.get('client_secret') !== 'test-secret' || !f.get('code_verifier') || !/\/api\/auth\/google\/callback$/.test(f.get('redirect_uri') || '')) { res.writeHead(400); res.end('{}'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id_token: 'h.' + f.get('code') + '.s' }));
+      });
+    });
+    await new Promise((r) => google.listen(0, r));
+    try {
+      const r = strip(await realServer(`
+        const raw = (p, cookie) => fetch(base + p, { redirect: 'manual', headers: cookie ? { Cookie: cookie } : {} });
+        const back = async (claims, { badState } = {}) => {
+          const s = await raw('/api/auth/google');
+          const at = new URL(s.headers.get('location')), ck = s.headers.get('set-cookie').split(';')[0];
+          const code = Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: 'test-client', exp: Date.now() / 1000 + 600, email_verified: true, nonce: at.searchParams.get('nonce'), ...claims })).toString('base64url');
+          const r = await raw('/api/auth/google/callback?code=' + code + '&state=' + (badState ? 'copied' : at.searchParams.get('state')), ck);
+          const sid = ((r.headers.get('set-cookie') || '').match(/evalu_sid=[^;,]+/) || [''])[0];
+          return { to: r.headers.get('location'), sid };
+        };
+        const who = async (sid) => (await call('/api/auth/me', { cookie: sid })).data.user;
+        const before = sql.prepare('SELECT count(*) n FROM users').get().n;
+        const t = await back({ email: 'fac_a1@ubaguio.edu', hd: 'ubaguio.edu' });
+        const st = await back({ email: 'st_a10@s.ubaguio.edu', hd: 's.ubaguio.edu' });
+        const hr = await call('/api/auth/login', { body: { username: 'hr', password: 'demo1234' } });
+        const s2 = sql.prepare("SELECT id, username, email FROM users WHERE role = 'ST' AND username <> 'st_a10' LIMIT 1").get();
+        const reset = await call('/api/actions/resetPassword', { body: { userId: s2.id }, cookie: hr.cookie });
+        const first = await back({ email: s2.email, hd: 's.ubaguio.edu' });
+        const firstUser = await who(first.sid);
+        return {
+          button: (await call('/api/auth/options')).data.google,
+          teacher: t.to === '/' && (await who(t.sid))?.username, student: st.to === '/' && (await who(st.sid))?.username,
+          noAccount: (await back({ email: 'no.one@ubaguio.edu', hd: 'ubaguio.edu' })).to,
+          gmail: (await back({ email: 'fac_a1@gmail.com' })).to,
+          notManaged: (await back({ email: 'fac_a1@ubaguio.edu' })).to,
+          badLink: (await back({ email: 'fac_a1@ubaguio.edu', hd: 'ubaguio.edu' }, { badState: true })).to,
+          cancelled: (await raw('/api/auth/google/callback?error=access_denied')).headers.get('location'),
+          firstTime: { signedIn: reset.status === 200 && firstUser?.username === s2.username, askedNewPassword: !!firstUser?.mustChangePassword, oldPasswordWorks: (await call('/api/auth/login', { body: { username: s2.username, password: reset.data.result.tempPassword } })).status === 200 },
+          accountsMade: sql.prepare('SELECT count(*) n FROM users').get().n - before };`,
+        { EVALU_DEMO: '1', EVALU_GOOGLE_CLIENT_ID: 'test-client', EVALU_GOOGLE_CLIENT_SECRET: 'test-secret', EVALU_GOOGLE_TOKEN_URL: `http://localhost:${google.address().port}/token` }));
+      return { off, ...r };
+    } finally { google.close(); }
+  });
 } finally {
   server.close();
 }

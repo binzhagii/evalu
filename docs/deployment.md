@@ -65,6 +65,7 @@ count the visitor's address instead of the proxy's.
 | `EVALU_ADMIN`, `EVALU_ADMIN_EMAIL` | Username and email of the first HR account of a new database | `hrmc` |
 | `EVALU_SECRET` | The key that encrypts comments, instead of the `secret.key` file | the file |
 | `EVALU_SMTP_HOST`, `EVALU_SMTP_PORT`, `EVALU_SMTP_USER`, `EVALU_SMTP_PASS`, `EVALU_SMTP_FROM`, `EVALU_APP_URL` | Emails (see below) | off |
+| `EVALU_GOOGLE_CLIENT_ID`, `EVALU_GOOGLE_CLIENT_SECRET` | "Sign in with your UB account" (see below) | off |
 | `EVALU_DEMO=1` | Demo mode with the sample data. Never on a real server | off |
 
 ## Backups
@@ -103,6 +104,18 @@ emails wait in the outbox (People & sign-in → Emails) and notices stay inside 
 
 Emails go out within a minute, at most 40 a minute. Failures are retried and shown to HR in the outbox; they never stop
 evalU. Google Workspace sends about 2,000 messages a day per account, so a reminder to every student can take more than a day.
+
+## Sign in with your UB account (optional)
+
+Adds a **Sign in with your UB account** button (UB's email runs on Google Workspace). It only signs people in to accounts
+HR already made; it never makes one. Ask UB's IT office to:
+
+1. In Google Cloud Console, with a UB account: create a project; **OAuth consent screen → Internal**.
+2. **Credentials → OAuth client ID → Web application**, with the redirect URI `https://<EVALU_DOMAIN>/api/auth/google/callback`.
+3. Put the Client ID and secret in `.env` as `EVALU_GOOGLE_CLIENT_ID` and `EVALU_GOOGLE_CLIENT_SECRET`, then `docker compose up -d`.
+
+If UB's Google admin limits outside apps, the IT office must also trust the new client ID (Admin console → Security →
+API controls). Details: README, "Signing in".
 
 ## Logs and monitoring
 
